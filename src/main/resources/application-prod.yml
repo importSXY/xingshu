@@ -1,0 +1,31 @@
+# =============================================================
+# 生产环境示例配置（--spring.profiles.active=prod）
+# 仅覆盖环境差异项；所有敏感值必须通过环境变量注入，
+# 仓库内不保存任何真实凭据、内网地址或内部服务名。
+# =============================================================
+spring:
+  ai:
+    alibaba:
+      mcp:
+        gateway:
+          nacos:
+            service-names:
+              - example-service-a
+              - example-service-b
+        nacos:
+          server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:8848}
+          username: ${NACOS_USERNAME:nacos}
+          password: ${NACOS_PASSWORD:nacos}
+
+xingshu:
+  mcp:
+    gateway:
+      internal-token: ${MCP_GATEWAY_INTERNAL_TOKEN:dev-internal-token}
+      service-list:
+        data-id: mcp-gateway-service-list.json
+        group: mcp-gateway
+        trigger-immediate: true
+
+logging:
+  level:
+    com.alibaba.cloud.ai.mcp: INFO

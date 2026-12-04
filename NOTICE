@@ -1,0 +1,14 @@
+MCP Gateway
+Copyright 2026 The Xingshu MCP Gateway Authors
+
+This product is licensed under the Apache License, Version 2.0.
+
+Third-party components included or depended upon by this product include:
+
+  * Spring Boot / Spring Framework              Apache License 2.0
+  * Spring AI                                   Apache License 2.0
+  * Spring AI Alibaba (MCP Gateway)             Apache License 2.0
+  * Alibaba Nacos Client                        Apache License 2.0
+  * Project Lombok                              MIT License
+
+See each project's license for details.

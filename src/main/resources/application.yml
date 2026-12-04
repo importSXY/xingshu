@@ -1,0 +1,56 @@
+server:
+  port: 8080 # Gateway 端口，AI Client 将连接此端口
+
+spring:
+  application:
+    name: mcp-gateway
+  ai:
+    mcp:
+      server:
+        name: gateway-mcp-server
+        version: 1.0.0
+        enabled: true
+        type: sync # 同步模式，兼容性更好
+        protocol: sse # 推荐 SSE，兼容 Nacos 2.x 手动配置方案
+        sse-endpoint: /sse
+        # SSE 心跳：定期向每个会话推送 ping，把前置代理缓冲区里残留的响应（如 tools/list）冲出来，
+        # 同时避免负载均衡因空闲断开长连接
+        keep-alive-interval: 2s
+    alibaba:
+      mcp:
+        gateway:
+          enabled: true
+          registry: nacos
+          nacos:
+            service-names: # Nacos 中需要网关注册的服务名列表（按需替换）
+              - example-service-a
+              - example-service-b
+        nacos:
+          enabled: true
+          server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:8848}
+          username: ${NACOS_USERNAME:nacos}
+          password: ${NACOS_PASSWORD:nacos}
+          use-high-version-api: false
+
+xingshu:
+  mcp:
+    gateway:
+      # 内部端点令牌：须与管理端 xingshu.gateway.internal-token 一致；生产必须经环境变量覆盖
+      internal-token: ${MCP_GATEWAY_INTERNAL_TOKEN:dev-internal-token}
+      # 动态服务清单：管理端全量发布，网关监听后即时收敛工具
+      service-list:
+        data-id: mcp-gateway-service-list.json
+        group: mcp-gateway
+        trigger-immediate: true # false 时仅更新清单、等 30s 轮询生效（稳定性兜底开关）
+      # 跨域允许来源（逗号分隔，支持通配符）；纯 MCP 客户端调用不受影响
+      cors:
+        allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:8081}
+      # 网关 → 后端 MCP 服务的出站请求头，默认不携带任何身份/租户信息
+      outbound-headers: {}
+
+logging:
+  level:
+    com.alibaba.cloud.ai.mcp: INFO
+    com.alibaba.cloud.ai.mcp.nacos: INFO
+    org.springframework.ai.mcp.server: INFO
+    org.springframework.ai: INFO
