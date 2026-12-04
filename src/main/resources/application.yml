@@ -11,16 +11,32 @@ spring:
         version: 1.0.0
         enabled: true
         type: sync # 同步模式，兼容性更好
-        protocol: sse # 推荐 SSE，兼容 Nacos 2.x 手动配置方案
-        sse-endpoint: /sse
-        # SSE 心跳：定期向每个会话推送 ping，把前置代理缓冲区里残留的响应（如 tools/list）冲出来，
-        # 同时避免负载均衡因空闲断开长连接
-        keep-alive-interval: 2s
+        # Spring AI 2.1 起 SSE 已废弃，默认协议为 streamable（MCP 2025-06-18 推荐传输）
+        protocol: streamable
+        streamable-http:
+          mcp-endpoint: /mcp # MCP 客户端连接地址，替代原 /sse + /mcp/message 两个端点
     alibaba:
       mcp:
         gateway:
           enabled: true
           registry: nacos
+          # 出站鉴权：官方 OAuth2 客户端凭证模式，网关调后端 MCP 服务时自动注入 Authorization
+          # 作用范围：WebClient 建连的出站通道（http/https 工具与 streamable 后端），mcp-sse 后端不生效
+          # enabled=true 时必须提供 client-id / client-secret / token-uri，否则启动即校验失败
+          oauth:
+            enabled: ${MCP_GATEWAY_OAUTH_ENABLED:false}
+            provider:
+              client-id: ${MCP_GATEWAY_OAUTH_CLIENT_ID:}
+              client-secret: ${MCP_GATEWAY_OAUTH_CLIENT_SECRET:}
+              token-uri: ${MCP_GATEWAY_OAUTH_TOKEN_URI:}
+              grant-type: client_credentials
+              scope: ${MCP_GATEWAY_OAUTH_SCOPE:read}
+            token-cache:
+              enabled: true
+              refresh-before-expiry: 5m
+            retry:
+              max-attempts: 3
+              backoff: 1s
           nacos:
             service-names: # Nacos 中需要网关注册的服务名列表（按需替换）
               - example-service-a
@@ -42,11 +58,11 @@ xingshu:
         data-id: mcp-gateway-service-list.json
         group: mcp-gateway
         trigger-immediate: true # false 时仅更新清单、等 30s 轮询生效（稳定性兜底开关）
+        # 工具自愈对账间隔：以 Nacos 期望状态校正已注册工具，兜住上游 watcher 缓存缺陷；≤0 关闭
+        reconcile-interval-seconds: 300
       # 跨域允许来源（逗号分隔，支持通配符）；纯 MCP 客户端调用不受影响
       cors:
         allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:8081}
-      # 网关 → 后端 MCP 服务的出站请求头，默认不携带任何身份/租户信息
-      outbound-headers: {}
 
 logging:
   level:

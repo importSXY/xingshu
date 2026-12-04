@@ -6,16 +6,28 @@ import java.util.concurrent.ConcurrentHashMap;
 import com.alibaba.cloud.ai.mcp.gateway.core.McpGatewayToolDefinition;
 import com.alibaba.cloud.ai.mcp.gateway.core.McpGatewayToolManager;
 import com.alibaba.cloud.ai.mcp.gateway.nacos.callback.NacosMcpGatewayToolCallback;
+import com.alibaba.cloud.ai.mcp.gateway.nacos.definition.NacosMcpGatewayToolDefinition;
+import com.xingshu.mcp.gateway.internal.GatewayToolRegistry;
 import io.modelcontextprotocol.server.McpSyncServer;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import org.springframework.ai.mcp.McpToolUtils;
-import org.springframework.lang.Nullable;
 
 /**
  * 带指标探针的同步工具管理器：替换官方 NacosMcpSyncGatewayToolsProvider（官方 Bean 标注了
- * @ConditionalOnMissingBean，本实现注册后官方自动退位），语义与官方保持一致。
+ * {@code @ConditionalOnMissingBean}，本实现注册后官方自动退位）。
+ *
+ * <p>
+ * 除指标外还承担两项工程职责：
+ * </p>
+ * <ol>
+ * <li><b>注册表写入</b>：新增/移除工具时同步维护 {@link GatewayToolRegistry}；</li>
+ * <li><b>删除幂等</b>：上游 2.1.0.1 的 {@code cleanupStaleServices} 对同一工具调用两次
+ * {@code removeTool}（try 内一次、try 外一次），第二次必然抛「工具不存在」异常并打断后续清理。
+ * 这里把「工具不存在」收敛为静默成功，使上游缺陷不产生副作用。</li>
+ * </ol>
  */
 public class InstrumentedSyncToolManager implements McpGatewayToolManager {
 
@@ -23,17 +35,21 @@ public class InstrumentedSyncToolManager implements McpGatewayToolManager {
 
 	private final McpSyncServer mcpSyncServer;
 
-	private final GatewayMetricsRegistry registry;
+	private final GatewayMetricsRegistry metricsRegistry;
+
+	private final GatewayToolRegistry toolRegistry;
 
 	/** 工具名 → 原始回调（remove 时 close 释放 Nacos 监听器）。 */
 	private final Map<String, NacosMcpGatewayToolCallback> rawCallbacks = new ConcurrentHashMap<>();
 
-	/** 工具名 → 工具定义（供 /internal/gateway/tools 输出 enabled 等元数据）。 */
+	/** 工具名 → 工具定义（供内部端点输出 enabled 等元数据）。 */
 	private final Map<String, McpGatewayToolDefinition> definitions = new ConcurrentHashMap<>();
 
-	public InstrumentedSyncToolManager(McpSyncServer mcpSyncServer, GatewayMetricsRegistry registry) {
+	public InstrumentedSyncToolManager(McpSyncServer mcpSyncServer, GatewayMetricsRegistry metricsRegistry,
+			GatewayToolRegistry toolRegistry) {
 		this.mcpSyncServer = mcpSyncServer;
-		this.registry = registry;
+		this.metricsRegistry = metricsRegistry;
+		this.toolRegistry = toolRegistry;
 	}
 
 	@Override
@@ -45,27 +61,50 @@ public class InstrumentedSyncToolManager implements McpGatewayToolManager {
 			log.warn("cleanup before re-register tool [{}] failed: {}", toolDefinition.name(), e.getMessage());
 		}
 		NacosMcpGatewayToolCallback raw = new NacosMcpGatewayToolCallback(toolDefinition);
-		rawCallbacks.put(toolDefinition.name(), raw);
-		definitions.put(toolDefinition.name(), toolDefinition);
-		mcpSyncServer.addTool(McpToolUtils.toSyncToolSpecification(new InstrumentedToolCallback(raw, registry)));
+		this.rawCallbacks.put(toolDefinition.name(), raw);
+		this.definitions.put(toolDefinition.name(), toolDefinition);
+		this.mcpSyncServer.addTool(McpToolUtils.toSyncToolSpecification(
+				new InstrumentedToolCallback(raw, this.metricsRegistry)));
+		this.toolRegistry.register(toolDefinition.name(), remoteToolNameOf(toolDefinition),
+				toolDefinition.getDescription(), toolDefinition.getEnabled());
 		log.info("registered instrumented tool [{}]", toolDefinition.name());
 	}
 
 	@Override
 	public void removeTool(String toolName) {
-		NacosMcpGatewayToolCallback raw = rawCallbacks.remove(toolName);
-		definitions.remove(toolName);
+		NacosMcpGatewayToolCallback raw = this.rawCallbacks.remove(toolName);
+		this.definitions.remove(toolName);
+		this.toolRegistry.unregister(toolName);
 		if (raw != null) {
-			raw.close();
+			try {
+				raw.close();
+			}
+			catch (Exception e) {
+				log.warn("close callback for tool [{}] failed: {}", toolName, e.getMessage());
+			}
 		}
-		mcpSyncServer.removeTool(toolName);
+		try {
+			this.mcpSyncServer.removeTool(toolName);
+		}
+		catch (Exception e) {
+			// 幂等语义：工具本就不在 MCP Server 上（已被移除或从未注册）视为成功
+			log.debug("tool [{}] was not registered on MCP server, ignore: {}", toolName, e.getMessage());
+		}
 	}
 
-	/** 供 /internal/gateway/tools 查询工具 enabled 元数据；未知工具返回 null。 */
+	/** 供内部端点查询工具 enabled 元数据；未知工具返回 null。 */
 	@Nullable
 	public Boolean enabledOf(String toolName) {
-		McpGatewayToolDefinition definition = definitions.get(toolName);
+		McpGatewayToolDefinition definition = this.definitions.get(toolName);
 		return definition == null ? null : definition.getEnabled();
+	}
+
+	@Nullable
+	private static String remoteToolNameOf(McpGatewayToolDefinition definition) {
+		if (definition instanceof NacosMcpGatewayToolDefinition nacosDefinition) {
+			return nacosDefinition.getRemoteToolName();
+		}
+		return null;
 	}
 
 }
