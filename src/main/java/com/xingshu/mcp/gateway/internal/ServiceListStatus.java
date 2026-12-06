@@ -4,8 +4,10 @@ import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.alibaba.cloud.ai.mcp.gateway.nacos.properties.NacosMcpGatewayProperties;
@@ -46,8 +48,16 @@ public class ServiceListStatus {
 	/** 最近一次回读失败原因。 */
 	private volatile String lastReadError;
 
+	/** 当前生效的虚拟 MCP Server 分组快照（多 Server 模式）。 */
+	private volatile List<Map<String, Object>> servers = List.of();
+
 	public ServiceListStatus(ObjectProvider<NacosMcpGatewayProperties> gatewayProperties) {
 		this.gatewayProperties = gatewayProperties;
+	}
+
+	/** 应用清单成功后写入当前分组快照。 */
+	public void markServers(List<Map<String, Object>> servers) {
+		this.servers = (servers == null) ? List.of() : List.copyOf(servers);
 	}
 
 	/** 一次清单刷新成功后调用。 */
@@ -83,6 +93,7 @@ public class ServiceListStatus {
 	public Map<String, Object> snapshot() {
 		Map<String, Object> map = new LinkedHashMap<>();
 		map.put("serviceNames", currentServiceNames());
+		map.put("servers", this.servers);
 		map.put("source", source);
 		if (lastRefreshTime != null) {
 			map.put("lastRefreshTime", DateTimeFormatter.ISO_INSTANT.format(lastRefreshTime));
@@ -105,6 +116,19 @@ public class ServiceListStatus {
 	}
 
 	private List<String> currentServiceNames() {
+		if (!this.servers.isEmpty()) {
+			Set<String> names = new LinkedHashSet<>();
+			for (Map<String, Object> row : this.servers) {
+				if (row.get("serviceNames") instanceof List<?> list) {
+					for (Object item : list) {
+						if (item instanceof String name && !name.isBlank()) {
+							names.add(name);
+						}
+					}
+				}
+			}
+			return new ArrayList<>(names);
+		}
 		NacosMcpGatewayProperties properties = gatewayProperties.getIfAvailable();
 		if (properties == null || properties.getServiceNames() == null) {
 			return List.of();

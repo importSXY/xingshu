@@ -34,9 +34,12 @@ public class GatewayToolRegistry {
 
 	private static final Logger log = LoggerFactory.getLogger(GatewayToolRegistry.class);
 
-	/** 已注册工具元数据。命名规则沿用 {@code {service}_tools_{tool}}。 */
+	/**
+	 * 已注册工具元数据。命名规则沿用 {@code {service}_tools_{tool}}；{@code group} 为所属虚拟
+	 * MCP Server（多 Server 模式下用于按分组清理与统计）。
+	 */
 	public record ToolEntry(String name, String service, String remoteToolName, String description,
-			@Nullable Boolean enabled) {
+			@Nullable Boolean enabled, @Nullable String group) {
 	}
 
 	private final ConcurrentMap<String, ToolEntry> tools = new ConcurrentHashMap<>();
@@ -46,12 +49,20 @@ public class GatewayToolRegistry {
 	 */
 	public void register(String name, @Nullable String remoteToolName, @Nullable String description,
 			@Nullable Boolean enabled) {
+		register(name, remoteToolName, description, enabled, null);
+	}
+
+	/**
+	 * 记录一次工具注册并归属到虚拟 MCP Server 分组。
+	 */
+	public void register(String name, @Nullable String remoteToolName, @Nullable String description,
+			@Nullable Boolean enabled, @Nullable String group) {
 		String service = GatewayMetricsRegistry.serviceOf(name);
 		String raw = (remoteToolName != null && !remoteToolName.isBlank()) ? remoteToolName
 				: GatewayMetricsRegistry.rawToolName(name);
-		ToolEntry previous = this.tools.put(name, new ToolEntry(name, service, raw, description, enabled));
+		ToolEntry previous = this.tools.put(name, new ToolEntry(name, service, raw, description, enabled, group));
 		if (previous == null) {
-			log.debug("工具注册表新增 [{}]（服务 {}）", name, service);
+			log.debug("工具注册表新增 [{}]（服务 {}，分组 {}）", name, service, group);
 		}
 	}
 
@@ -79,6 +90,17 @@ public class GatewayToolRegistry {
 
 	public int size() {
 		return this.tools.size();
+	}
+
+	/** 指定分组的工具数量。 */
+	public int countByGroup(@Nullable String group) {
+		int count = 0;
+		for (ToolEntry entry : this.tools.values()) {
+			if (group != null && group.equals(entry.group())) {
+				count++;
+			}
+		}
+		return count;
 	}
 
 }

@@ -1,13 +1,11 @@
 package com.xingshu.mcp.gateway.internal;
 
 import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 import com.alibaba.cloud.ai.mcp.gateway.core.McpGatewayToolManager;
 import com.alibaba.cloud.ai.mcp.gateway.nacos.definition.NacosMcpGatewayToolDefinition;
-import com.alibaba.cloud.ai.mcp.gateway.nacos.properties.NacosMcpGatewayProperties;
 import com.alibaba.cloud.ai.mcp.nacos.service.NacosMcpOperationService;
 import com.alibaba.cloud.ai.mcp.utils.NacosMcpProtocol;
 import com.alibaba.nacos.api.ai.model.mcp.McpServerDetailInfo;
@@ -15,19 +13,20 @@ import com.alibaba.nacos.api.ai.model.mcp.McpServerRemoteServiceConfig;
 import com.alibaba.nacos.api.ai.model.mcp.McpTool;
 import com.alibaba.nacos.api.ai.model.mcp.McpToolMeta;
 import com.alibaba.nacos.api.ai.model.mcp.McpToolSpecification;
+import com.xingshu.mcp.gateway.multi.DynamicMcpServerManager;
+import com.xingshu.mcp.gateway.multi.GroupServer;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 /**
- * 工具自愈对账器。
+ * 工具自愈对账器（多虚拟 Server 版）。
  *
  * <p>
- * 上游 2.1.0.1 的 {@code NacosMcpGatewayToolsWatcher} 仍有两个会导致「工具永久丢失」的缺陷：
+ * 上游 {@code NacosMcpGatewayToolsWatcher} 仍有两个会导致「工具永久丢失」的缺陷：
  * </p>
  * <ol>
  * <li>先写 {@code serviceDetailInfoCache} 再应用工具变更：应用阶段抛异常后，下一轮轮询会因缓存命中
@@ -35,12 +34,13 @@ import org.springframework.stereotype.Component;
  * <li>{@code serviceNames} 为空时直接 return，不做下线清理。</li>
  * </ol>
  * <p>
- * 本类以「Nacos 中的期望状态」为准，周期性对账 {@link GatewayToolRegistry} 中记录的「实际状态」，补齐缺失
- * 工具、摘除多余工具与已下线服务的工具，使上述缺陷不再产生持久故障。对账是幂等的，可与上游增量更新共存。
+ * 本类以「Nacos 中的期望状态」为准，按分组周期性对账 {@link GatewayToolRegistry} 中记录的「实际状态」，
+ * 补齐缺失工具、摘除多余工具与已下线服务的工具。对账是幂等的，可与上游增量更新共存。
  * </p>
  */
 @Component
-@ConditionalOnProperty(prefix = "spring.ai.alibaba.mcp.gateway", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "xingshu.mcp.gateway.multi-server", name = "enabled", havingValue = "true",
+		matchIfMissing = true)
 public class GatewayToolReconciler {
 
 	private static final Logger log = LoggerFactory.getLogger(GatewayToolReconciler.class);
@@ -51,44 +51,52 @@ public class GatewayToolReconciler {
 
 	private final NacosMcpOperationService nacosMcpOperationService;
 
-	private final NacosMcpGatewayProperties gatewayProperties;
-
-	private final ObjectProvider<McpGatewayToolManager> toolManagerProvider;
-
 	private final GatewayToolRegistry toolRegistry;
 
-	public GatewayToolReconciler(NacosMcpOperationService nacosMcpOperationService,
-			NacosMcpGatewayProperties gatewayProperties, ObjectProvider<McpGatewayToolManager> toolManagerProvider,
-			GatewayToolRegistry toolRegistry) {
+	private final DynamicMcpServerManager serverManager;
+
+	public GatewayToolReconciler(NacosMcpOperationService nacosMcpOperationService, GatewayToolRegistry toolRegistry,
+			DynamicMcpServerManager serverManager) {
 		this.nacosMcpOperationService = nacosMcpOperationService;
-		this.gatewayProperties = gatewayProperties;
-		this.toolManagerProvider = toolManagerProvider;
 		this.toolRegistry = toolRegistry;
+		this.serverManager = serverManager;
 	}
 
 	/**
-	 * 执行一轮对账。
+	 * 全量对账：遍历所有活跃分组。
 	 * @return 本轮变更的工具数量（新增 + 摘除），0 表示已收敛
 	 */
 	public int reconcile() {
-		McpGatewayToolManager toolManager = this.toolManagerProvider.getIfAvailable();
-		if (toolManager == null) {
-			log.debug("no McpGatewayToolManager available, skip reconcile");
-			return 0;
+		int changes = 0;
+		for (GroupServer group : this.serverManager.activeGroups()) {
+			changes += reconcileGroup(group);
 		}
+		if (changes > 0) {
+			log.info("工具自愈对账完成，本轮变更 {} 个工具，当前注册工具数 {}", changes, this.toolRegistry.size());
+		}
+		return changes;
+	}
+
+	/**
+	 * 单分组对账：只处理归属该分组的工具，避免跨组误删。
+	 * @return 本轮变更的工具数量
+	 */
+	public int reconcileGroup(GroupServer group) {
+		String groupName = group.spec().name();
+		McpGatewayToolManager toolManager = group.toolManager();
 		Set<String> desiredServices = new LinkedHashSet<>();
-		List<String> configured = this.gatewayProperties.getServiceNames();
-		if (configured != null) {
-			for (String name : configured) {
-				if (name != null && !name.isBlank()) {
-					desiredServices.add(name.trim());
-				}
+		for (String name : group.serviceNames()) {
+			if (name != null && !name.isBlank()) {
+				desiredServices.add(name.trim());
 			}
 		}
 
 		int changes = 0;
-		// 1. 已下线服务的工具清理（含清单被清空的情况）
+		// 1. 本组已下线服务的工具清理（含清单被清空的情况）
 		for (GatewayToolRegistry.ToolEntry entry : this.toolRegistry.snapshot()) {
+			if (!groupName.equals(entry.group())) {
+				continue;
+			}
 			if (entry.service() == null || desiredServices.contains(entry.service())) {
 				continue;
 			}
@@ -99,15 +107,12 @@ public class GatewayToolReconciler {
 
 		// 2. 在线服务逐一对账
 		for (String serviceName : desiredServices) {
-			changes += reconcileService(toolManager, serviceName);
-		}
-		if (changes > 0) {
-			log.info("工具自愈对账完成，本轮变更 {} 个工具，当前注册工具数 {}", changes, this.toolRegistry.size());
+			changes += reconcileService(groupName, toolManager, serviceName);
 		}
 		return changes;
 	}
 
-	private int reconcileService(McpGatewayToolManager toolManager, String serviceName) {
+	private int reconcileService(String groupName, McpGatewayToolManager toolManager, String serviceName) {
 		McpServerDetailInfo detail;
 		try {
 			detail = this.nacosMcpOperationService.getServerDetail(serviceName);
@@ -155,15 +160,17 @@ public class GatewayToolReconciler {
 					.toolsMeta(meta)
 					.build());
 				changes++;
-				log.info("自愈补齐缺失工具 [{}]（服务 {}）", registeredName, serviceName);
+				log.info("自愈补齐缺失工具 [{}]（服务 {}，分组 {}）", registeredName, serviceName, groupName);
 			}
 			catch (Exception e) {
-				log.error("自愈补齐工具失败 [{}]（服务 {}）: {}", registeredName, serviceName, e.getMessage());
+				log.error("自愈补齐工具失败 [{}]（服务 {}，分组 {}）: {}", registeredName, serviceName, groupName,
+						e.getMessage());
 			}
 		}
 
 		for (GatewayToolRegistry.ToolEntry entry : this.toolRegistry.snapshot()) {
-			if (!entry.name().startsWith(prefix) || desiredTools.contains(entry.name())) {
+			if (!groupName.equals(entry.group()) || !entry.name().startsWith(prefix)
+					|| desiredTools.contains(entry.name())) {
 				continue;
 			}
 			if (removeTool(toolManager, entry.name())) {
