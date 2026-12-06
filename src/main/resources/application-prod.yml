@@ -1,7 +1,10 @@
 # =============================================================
 # 生产环境示例配置（--spring.profiles.active=prod）
-# 仅覆盖环境差异项；所有敏感值必须通过环境变量注入，
-# 仓库内不保存任何真实凭据、内网地址或内部服务名。
+#
+# 规则：
+#   - MCP_GATEWAY_INTERNAL_TOKEN 无默认值，缺失即启动失败；
+#   - 与 dev 弱值相同的令牌会被 SecurityStartupGuard 拒绝启动；
+#   - 仓库内不保存任何真实凭据、内网地址或内部服务名。
 # =============================================================
 spring:
   ai:
@@ -9,18 +12,16 @@ spring:
       mcp:
         gateway:
           nacos:
-            service-names:
-              - example-service-a
-              - example-service-b
-        nacos:
-          server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:8848}
-          username: ${NACOS_USERNAME:nacos}
-          password: ${NACOS_PASSWORD:nacos}
+            # 无默认值：缺失即启动失败，避免静默用 nacos/nacos 登录
+            server-addr: ${NACOS_SERVER_ADDR}
+            username: ${NACOS_USERNAME}
+            password: ${NACOS_PASSWORD}
 
 xingshu:
   mcp:
     gateway:
-      internal-token: ${MCP_GATEWAY_INTERNAL_TOKEN:dev-internal-token}
+      # 与管理端 GATEWAY_INTERNAL_TOKEN 完全一致
+      internal-token: ${MCP_GATEWAY_INTERNAL_TOKEN}
       service-list:
         data-id: mcp-gateway-service-list.json
         group: mcp-gateway

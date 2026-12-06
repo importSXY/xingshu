@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.reactive.server.WebTestClient;
@@ -15,10 +16,14 @@ import org.springframework.test.web.reactive.server.WebTestClient;
  * 传输层验证：确认 MCP Server 已在 {@code /mcp} 提供 Streamable HTTP 端点（Spring AI 2.1 默认协议），
  * 并且与 {@code McpHealthController} 的 {@code /mcp/health} 路由不冲突。
  */
+// 生产默认关闭 Spring AI 单 Server（多分组模式），本用例只做「Streamable HTTP 协议端点」的框架级冒烟，
+// 因此显式打开单 Server；分组路由由 DynamicMcpServerManager 负责，另由清单相关测试覆盖。
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
 		properties = { "spring.ai.alibaba.mcp.gateway.enabled=true",
 				"spring.ai.alibaba.mcp.gateway.registry=nacos",
+				"spring.ai.mcp.server.enabled=true",
 				"spring.ai.alibaba.mcp.gateway.nacos.service-names=" })
+@Import(McpGatewayTestConfiguration.class)
 class McpStreamableEndpointTests {
 
 	private static final String INITIALIZE_REQUEST = """

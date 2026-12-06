@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.web.reactive.function.client.WebClient;
 
@@ -36,6 +37,7 @@ import org.springframework.web.reactive.function.client.WebClient;
  */
 @SpringBootTest(properties = { "spring.ai.alibaba.mcp.gateway.enabled=true",
 		"spring.ai.alibaba.mcp.gateway.registry=nacos", "spring.ai.alibaba.mcp.gateway.nacos.service-names=" })
+@Import(McpGatewayTestConfiguration.class)
 class McpGatewayWiringTests {
 
 	@MockitoBean

@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 /**
@@ -28,6 +29,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 		"spring.ai.alibaba.mcp.gateway.oauth.provider.client-id=test-client",
 		"spring.ai.alibaba.mcp.gateway.oauth.provider.client-secret=test-secret",
 		"spring.ai.alibaba.mcp.gateway.oauth.provider.token-uri=https://auth.example.com/oauth/token" })
+@Import(McpGatewayTestConfiguration.class)
 class GatewayOAuthWiringTests {
 
 	@MockitoBean

@@ -4,6 +4,10 @@ server:
 spring:
   application:
     name: mcp-gateway
+  # 未显式指定 profile 时按 dev 启动：dev 携带本地可用的默认值，
+  # prod 必须通过环境变量注入内部令牌（缺失即启动失败）。
+  profiles:
+    default: dev
   ai:
     mcp:
       server:
@@ -42,22 +46,24 @@ spring:
               max-attempts: 3
               backoff: 1s
           nacos:
-            # 兜底清单：仅在远端无 mcp-gateway-service-list.json 时用于构造 default 分组
-            service-names:
-              - example-service-a
-              - example-service-b
+            # 兜底清单：仅在远端无 mcp-gateway-service-list.json 时用于构造 default 分组。
+            # 示例服务名只放在 application-dev.yml / application-test.yml，避免生产误连。
+            service-names: []
         nacos:
           enabled: true
           server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:8848}
-          username: ${NACOS_USERNAME:nacos}
-          password: ${NACOS_PASSWORD:nacos}
+          # 基础配置不提供 Nacos 口令：dev 见 application-dev.yml，prod 必须注入
+          username: ${NACOS_USERNAME:}
+          password: ${NACOS_PASSWORD:}
           use-high-version-api: false
 
 xingshu:
   mcp:
     gateway:
-      # 内部端点令牌：须与管理端 xingshu.gateway.internal-token 一致；生产必须经环境变量覆盖
-      internal-token: ${MCP_GATEWAY_INTERNAL_TOKEN:dev-internal-token}
+      # 内部端点令牌：须与管理端 xingshu.gateway.internal-token 一致。
+      # 基础配置不提供默认值（未配置时 /internal/** 一律 401）；
+      # dev 值见 application-dev.yml，prod 缺失时 SecurityStartupGuard 拒绝启动。
+      internal-token: ${MCP_GATEWAY_INTERNAL_TOKEN:}
       # 多虚拟 MCP Server：清单里未给出端点的分组使用以下默认值；
       # 旧格式 {"serviceNames":[...]} 会映射为 default 分组（端点 /mcp），存量客户端无需改配置。
       multi-server:

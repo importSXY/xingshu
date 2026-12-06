@@ -1,6 +1,7 @@
 package com.xingshu.mcp.gateway.internal;
 
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Instant;
 
 import org.slf4j.Logger;
@@ -48,7 +49,9 @@ public class InternalTokenFilter implements WebFilter {
 			return unauthorized(exchange, "internal token not configured");
 		}
 		String actual = exchange.getRequest().getHeaders().getFirst(TOKEN_HEADER);
-		if (!expected.equals(actual)) {
+		// 常量时间比较，避免按字节短路带来的时序侧信道
+		if (actual == null
+				|| !MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), actual.getBytes(StandardCharsets.UTF_8))) {
 			return unauthorized(exchange, "invalid internal token");
 		}
 		return chain.filter(exchange);

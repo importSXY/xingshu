@@ -134,7 +134,17 @@ public class DynamicMcpServerManager {
 					log.error("应用分组 [{}] 失败，保留原状态", spec.name(), e);
 				}
 			}
+			// 清单收敛后同步回收已下线服务的工具指标，避免 map 随历史工具名无界增长
+			retainActiveMetrics();
 		}
+	}
+
+	private void retainActiveMetrics() {
+		Set<String> activeServices = new LinkedHashSet<>();
+		for (GroupServer group : this.groups.values()) {
+			activeServices.addAll(group.serviceNames());
+		}
+		this.metricsRegistry.retainServices(activeServices);
 	}
 
 	private void create(GatewayServerSpec spec) {
