@@ -1,0 +1,24 @@
+# =============================================================
+# 本地开发 profile（默认激活；--spring.profiles.active=dev）
+#
+# 这里的令牌与示例服务名仅用于本机联调：
+#   - 启动时 SecurityStartupGuard 打印醒目告警横幅；
+#   - 非本机环境请改用 prod profile 并注入 MCP_GATEWAY_INTERNAL_TOKEN。
+# =============================================================
+spring:
+  ai:
+    alibaba:
+      mcp:
+        gateway:
+          nacos:
+            # 兜底清单：仅当 Nacos 中不存在服务清单配置时用于构造 default 分组
+            service-names:
+              - example-service-a
+              - example-service-b
+            username: ${NACOS_USERNAME:nacos}
+            password: ${NACOS_PASSWORD:nacos}
+
+xingshu:
+  mcp:
+    gateway:
+      internal-token: ${MCP_GATEWAY_INTERNAL_TOKEN:dev-internal-token}

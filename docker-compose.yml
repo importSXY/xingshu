@@ -90,6 +90,8 @@ services:
       NACOS_USERNAME: ${NACOS_USERNAME:-nacos}
       NACOS_PASSWORD: ${NACOS_PASSWORD:-nacos}
       MCP_GATEWAY_INTERNAL_TOKEN: ${MCP_GATEWAY_INTERNAL_TOKEN:?MCP_GATEWAY_INTERNAL_TOKEN is required}
+      # 默认 dev：本地体验可直接启动；生产请替换全部 dev-only 值后设为 prod
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
       SERVER_PORT: "18080"
       TZ: Asia/Shanghai
       # 需要限制堆大小时取消下面一行的注释

@@ -639,6 +639,15 @@ MCP 端点要求请求头 `Accept: application/json, text/event-stream`。
 
 ---
 
+## 安全默认值
+
+本项目采用 dev / prod 双 profile：
+
+- **dev（默认）**：内置弱令牌以便一键体验，启动时打印醒目安全告警；
+- **prod**：`MCP_GATEWAY_INTERNAL_TOKEN`、`NACOS_USERNAME`、`NACOS_PASSWORD` 缺失或仍为默认值时**拒绝启动**，`CORS_ALLOWED_ORIGINS` 含 `*` 同样拒绝。
+
+生产部署请先阅读 [SECURITY.md](SECURITY.md)，设置 `SPRING_PROFILES_ACTIVE=prod` 并注入真实密钥。
+
 ## 许可证
 
 [Apache License 2.0](LICENSE)
