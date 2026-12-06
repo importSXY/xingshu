@@ -56,7 +56,7 @@ flowchart LR
 - 网关从 Nacos 拉取这些声明，把每个 HTTP 接口映射成 MCP 工具，通过 **Streamable HTTP** 暴露给 Agent；
 - Agent 调用工具时，网关按协议转化模版构造真实 HTTP 请求，回填响应。
 
-网关本身**不存储业务配置**，也不做长期数据落地：它是一层无状态的协议转换与执行面。配置面由配套的 [星枢 MCP 管理平台](../xingshu-admin) 提供。
+网关本身**不存储业务配置**，也不做长期数据落地：它是一层无状态的协议转换与执行面。配置面由配套的 [星枢 MCP 管理平台](https://github.com/importSXY/xingshu-admin) 提供。
 
 > **控制面与数据面解耦**：管理平台故障不影响已生效的 MCP 调用链路。
 
@@ -322,7 +322,7 @@ flowchart TD
 
 在 Nacos 中登记至少一个 MCP 服务（服务声明 + 工具定义 + 协议转化模版），并确保其绑定的后端服务已注册到 Nacos 服务发现。
 
-> 手工维护 Nacos 控制台繁琐且易错，生产环境建议使用配套的 [星枢 MCP 管理平台](../xingshu-admin) 通过界面完成。
+> 手工维护 Nacos 控制台繁琐且易错，生产环境建议使用配套的 [星枢 MCP 管理平台](https://github.com/importSXY/xingshu-admin) 通过界面完成。
 
 ### 2. 配置并启动
 
@@ -375,6 +375,119 @@ http://<host>:18080/mcp/{group}    # 其他分组
 mvn clean package -DskipTests
 java -jar target/xingshu-1.0.0-SNAPSHOT.jar --spring.profiles.active=prod
 ```
+
+### 5. Docker
+
+仓库内置多阶段构建的 `Dockerfile`（Maven 构建 → JRE 运行，非 root 用户，含健康检查）。
+
+```bash
+# 构建
+docker build -t xingshu/mcp-gateway:1.0.0 .
+
+# 运行
+docker run -d --name mcp-gateway \
+  -p 18080:18080 \
+  -e NACOS_SERVER_ADDR=192.168.1.10:8848 \
+  -e NACOS_USERNAME=nacos \
+  -e NACOS_PASSWORD=nacos \
+  -e MCP_GATEWAY_INTERNAL_TOKEN=change-me \
+  xingshu/mcp-gateway:1.0.0
+```
+
+镜像约定：
+
+| 项 | 值 |
+|---|---|
+| 基础镜像 | `maven:3.9-eclipse-temurin-17`（构建）/ `eclipse-temurin:17-jre-jammy`（运行） |
+| 端口 | `18080`，可用 `-e SERVER_PORT=xxxx` 覆盖 |
+| 用户 | `app`（UID 10001，非 root） |
+| 时区 | `Asia/Shanghai` |
+| 健康检查 | `GET /mcp/health` |
+| JVM 调优 | `-e JAVA_OPTS="-Xmx1g"`，默认 `-XX:MaxRAMPercentage=75.0` |
+
+容器内改端口时记得同步 `-p` 映射：
+
+```bash
+docker run -d -p 18081:18081 -e SERVER_PORT=18081 ...
+```
+
+### 6. Docker Compose 一键栈
+
+`docker-compose.yml` 会同时拉起 **Nacos 3 + 网关**，无需手工准备中间件：
+
+```bash
+cp .env.compose.example .env     # 按需改端口与密码
+docker compose up -d --build
+```
+
+启动后：
+
+| 入口 | 地址 |
+|---|---|
+| Nacos 控制台 | http://localhost:8080 |
+| Nacos 服务端 | http://localhost:8848/nacos |
+| 网关 MCP 端点 | http://localhost:18080/mcp |
+| 网关健康检查 | http://localhost:18080/mcp/health |
+
+网络名为 `xingshu-net`，管理平台仓库的 compose 会加入同一张网络，直接以服务名 `nacos:8848` 访问。
+
+#### Nacos 3 官方镜像的强制参数
+
+镜像 `nacos/nacos-server` 的启动脚本会在参数缺失时直接 `exit 255`，这三项**必须**提供：
+
+| 变量 | 约束 | 说明 |
+|---|---|---|
+| `NACOS_AUTH_TOKEN` | 合法 Base64，解码后 **≥ 32 字节** | JWT 签发密钥。不是登录返回的 accessToken，而是部署级独立密钥 |
+| `NACOS_AUTH_IDENTITY_KEY` | 非空 | 服务端之间 Inner API 的身份标识 Key |
+| `NACOS_AUTH_IDENTITY_VALUE` | 非空 | 服务端之间 Inner API 的身份标识 Value |
+
+生成 token：
+
+```bash
+# Linux / macOS
+head -c 32 /dev/urandom | base64
+```
+
+```powershell
+# PowerShell
+[Convert]::ToBase64String((1..32 | ForEach-Object { Get-Random -Max 256 }))
+```
+
+#### Nacos 3 的端口分工
+
+Nacos 3 把控制台从主端口拆了出来，这是升级时最容易踩的坑：
+
+| 端口 | 用途 | 说明 |
+|---|---|---|
+| `8848` | 主 HTTP API | contextPath `/nacos`；也是 gRPC 的基准端口 |
+| `9848` | gRPC 客户端 | 固定为 `8848 + 1000`，`nacos-client` 走这里 |
+| `8080` | 控制台 | 前端页面 + `/v3/console/**` API |
+| `9080` | AI Registry 适配器 | 仅在 `NACOS_AI_REGISTRY_ENABLED=true` 时监听 |
+
+**本项目不需要开启 9080。** 网关读写 MCP 元数据走的是控制台的 `/v3/console/ai/mcp` 接口（核心能力），而 `NACOS_AI_REGISTRY_ENABLED` 开启的是面向社区的 MCP Registry 协议适配器，会额外占用端口、暴露另一套协议形态。两者不要混淆。
+
+#### 首次启动需要初始化 Nacos 管理员密码
+
+Nacos 3 默认开启鉴权（`nacos.core.auth.enabled=true`）。首次访问控制台会要求为 `nacos` 用户设置密码：
+
+1. 打开 http://localhost:8080，按提示初始化 `nacos` 用户密码；
+2. 若设置的不是默认 `nacos`，同步修改 `.env` 里的 `NACOS_PASSWORD`；
+3. 重启网关让新密码生效。
+
+本地纯体验可以关闭鉴权，跳过这一步：
+
+```bash
+# .env：Nacos 与网关都要放开
+NACOS_AUTH_ENABLE=false
+```
+
+> 关闭鉴权仅限本机开发，任何对外暴露环境的都必须开启。Nacos 官方也明确建议生产部署集群模式并开启鉴权。
+
+#### Nacos 使用 MySQL 存储
+
+单机模式默认用内置 Derby，数据落在 `nacos-data` 卷，零配置。生产建议外置 MySQL，配置片段见 `docker-compose.yml` 文件末尾的注释块。
+
+注意 **3.x 的 schema 与 2.x 不兼容**，必须导入与镜像版本严格对应的 `mysql-schema.sql`。
 
 ---
 

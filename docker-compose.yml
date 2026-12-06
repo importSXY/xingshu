@@ -1,0 +1,133 @@
+# =============================================================
+# 星枢 MCP Gateway · 本地一键栈（Nacos 3 + 网关）
+#
+#   cp .env.compose.example .env    # 按需改端口/密码
+#   docker compose up -d --build
+#
+# 启动后：
+#   Nacos 控制台   http://localhost:8080
+#   Nacos 服务端   http://localhost:8848/nacos
+#   网关 MCP 端点  http://localhost:18080/mcp
+#   网关健康检查   http://localhost:18080/mcp/health
+#
+# 说明：管理平台不在本服务栈内，它作为独立仓库通过 xingshu-net 网络连接此处的 Nacos
+#       （见 https://github.com/importSXY/xingshu-admin 的 docker-compose.yml）。
+#
+# 要求 Docker Compose v2（`docker compose`，而非旧版 `docker-compose`）。
+# =============================================================
+
+name: xingshu
+
+services:
+  # ---------------------------------------------------------------
+  # Nacos 3：MCP Registry + 服务发现 + 配置中心
+  #
+  # 官方镜像 nacos/nacos-server 的强制参数（缺任意一个，容器启动脚本直接 exit 255）：
+  #   NACOS_AUTH_TOKEN          JWT 签发密钥，必须是合法 Base64 且解码后 >= 32 字节。
+  #                             它不是登录返回的 accessToken，而是一个独立的部署级密钥。
+  #   NACOS_AUTH_IDENTITY_KEY   服务端之间 Inner API 的身份标识 Key，非空
+  #   NACOS_AUTH_IDENTITY_VALUE 服务端之间 Inner API 的身份标识 Value，非空
+  #
+  # 端口分工（Nacos 3 把控制台从主端口拆了出来）：
+  #   8848  主 HTTP API（contextPath /nacos），也是 gRPC 的基准端口
+  #   9848  gRPC 客户端端口（= 8848 + 1000），nacos-client 走这里
+  #   8080  控制台（前端页面 + /v3/console/** API）
+  #   9080  AI Registry 适配器端口，仅在开启 NACOS_AI_REGISTRY_ENABLED 时监听
+  # ---------------------------------------------------------------
+  nacos:
+    image: nacos/nacos-server:${NACOS_VERSION:-v3.3.1}
+    container_name: xingshu-nacos
+    environment:
+      MODE: standalone
+      PREFER_HOST_MODE: hostname
+
+      # --- 三个强制参数 ---
+      NACOS_AUTH_TOKEN: ${NACOS_AUTH_TOKEN:?NACOS_AUTH_TOKEN is required - copy .env.compose.example to .env}
+      NACOS_AUTH_IDENTITY_KEY: ${NACOS_AUTH_IDENTITY_KEY:-serverIdentity}
+      NACOS_AUTH_IDENTITY_VALUE: ${NACOS_AUTH_IDENTITY_VALUE:-security}
+
+      # Nacos 3 默认开启鉴权：首次访问控制台需初始化 nacos 用户的密码。
+      # 本地纯体验可设为 false 跳过登录（网关与管理端也必须同步放开）。
+      NACOS_AUTH_ENABLE: ${NACOS_AUTH_ENABLE:-true}
+
+      # 单机模式默认使用内置 Derby，数据落在 /home/nacos/data，无需预先建库。
+      # 需要 MySQL 存储时参考文件末尾的「可选：Nacos 使用 MySQL 存储」。
+      JVM_XMS: ${NACOS_JVM_XMS:-512m}
+      JVM_XMX: ${NACOS_JVM_XMX:-512m}
+      JVM_XMN: ${NACOS_JVM_XMN:-256m}
+      TZ: Asia/Shanghai
+    ports:
+      - "${NACOS_CONSOLE_HOST_PORT:-8080}:8080"
+      - "${NACOS_HTTP_HOST_PORT:-8848}:8848"
+      - "${NACOS_GRPC_HOST_PORT:-9848}:9848"
+    volumes:
+      - nacos-data:/home/nacos/data
+      - nacos-logs:/home/nacos/logs
+    healthcheck:
+      # 官方 k8s 部署用的就是这两个校验端点，走控制台端口
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/v3/console/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 90s
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------
+  # 星枢 MCP Gateway
+  # ---------------------------------------------------------------
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: xingshu/mcp-gateway:${GATEWAY_TAG:-1.0.0}
+    container_name: xingshu-gateway
+    depends_on:
+      nacos:
+        condition: service_healthy
+    environment:
+      # 容器内用服务名直连，不走宿主机端口映射
+      NACOS_SERVER_ADDR: nacos:8848
+      NACOS_USERNAME: ${NACOS_USERNAME:-nacos}
+      NACOS_PASSWORD: ${NACOS_PASSWORD:-nacos}
+      MCP_GATEWAY_INTERNAL_TOKEN: ${MCP_GATEWAY_INTERNAL_TOKEN:?MCP_GATEWAY_INTERNAL_TOKEN is required}
+      SERVER_PORT: "18080"
+      TZ: Asia/Shanghai
+      # 需要限制堆大小时取消下面一行的注释
+      # JAVA_OPTS: "-Xmx1g -XX:+UseG1GC -Dfile.encoding=UTF-8"
+    ports:
+      - "${GATEWAY_HOST_PORT:-18080}:18080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:18080/mcp/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+    restart: unless-stopped
+
+volumes:
+  nacos-data:
+  nacos-logs:
+
+networks:
+  # 固定网络名：管理平台仓库的 compose 会加入同一张网络，
+  # 从而通过服务名 `nacos` 直接访问这边的 Nacos。
+  default:
+    name: xingshu-net
+
+# =============================================================
+# 可选：Nacos 使用 MySQL 存储
+#
+# 单机 Derby 适合本地开发；生产建议外置 MySQL。启用方式：
+#   1. 增加 mysql 服务，并在 nacos.environment 中补充：
+#        SPRING_DATASOURCE_PLATFORM: mysql
+#        MYSQL_SERVICE_HOST: mysql
+#        MYSQL_SERVICE_PORT: "3306"
+#        MYSQL_SERVICE_DB_NAME: nacos
+#        MYSQL_SERVICE_USER: nacos
+#        MYSQL_SERVICE_PASSWORD: ${MYSQL_SERVICE_PASSWORD}
+#        MYSQL_SERVICE_DB_PARAM: characterEncoding=utf8&connectTimeout=1000&socketTimeout=3000&autoReconnect=true&useUnicode=true&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+#   2. 启动前先导入与镜像版本严格对应的 schema：
+#        https://github.com/alibaba/nacos/blob/<version>/distribution/conf/mysql-schema.sql
+#      （3.x 的 schema 与 2.x 不兼容，必须使用对应版本的文件）
+#   3. 给 nacos 服务加 depends_on mysql。
+# =============================================================
