@@ -1,5 +1,5 @@
 server:
-  port: 18080 # Gateway 端口，AI Client 将连接此端口
+  port: ${SERVER_PORT:18080} # Gateway 端口，AI Client 将连接此端口；默认 18080 以避开 Nacos 控制台的 8080
 
 spring:
   application:
