@@ -1,5 +1,5 @@
 server:
-  port: 8080 # Gateway 端口，AI Client 将连接此端口
+  port: 18080 # Gateway 端口，AI Client 将连接此端口
 
 spring:
   application:
