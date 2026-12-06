@@ -49,6 +49,20 @@ public class GatewayInternalProperties {
 		/** true 时配置变更立即触发工具收敛；false 仅更新清单、等 30s 轮询生效（稳定性兜底）。 */
 		private boolean triggerImmediate = true;
 
+		/**
+		 * 工具自愈对账间隔（秒）。以 Nacos 中的期望状态周期性校正已注册工具，兜住上游 watcher
+		 * 「缓存先写后应用」导致的工具永久丢失。≤0 表示关闭自愈对账。
+		 */
+		private long reconcileIntervalSeconds = 300L;
+
+		public long getReconcileIntervalSeconds() {
+			return reconcileIntervalSeconds;
+		}
+
+		public void setReconcileIntervalSeconds(long reconcileIntervalSeconds) {
+			this.reconcileIntervalSeconds = reconcileIntervalSeconds;
+		}
+
 		public String getDataId() {
 			return dataId;
 		}
