@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.xingshu.mcp.gateway.metrics.GatewayMetricsRegistry;
+import com.xingshu.mcp.gateway.multi.DynamicMcpServerManager;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -28,17 +29,26 @@ public class GatewayInternalController {
 
 	private final GatewayToolRegistry toolRegistry;
 
+	private final DynamicMcpServerManager serverManager;
+
 	public GatewayInternalController(ServiceListStatus serviceListStatus, GatewayMetricsRegistry metricsRegistry,
-			GatewayToolRegistry toolRegistry) {
+			GatewayToolRegistry toolRegistry, DynamicMcpServerManager serverManager) {
 		this.serviceListStatus = serviceListStatus;
 		this.metricsRegistry = metricsRegistry;
 		this.toolRegistry = toolRegistry;
+		this.serverManager = serverManager;
 	}
 
 	/** 服务清单生效状态。 */
 	@GetMapping("/service-list")
 	public Map<String, Object> serviceList() {
 		return this.serviceListStatus.snapshot();
+	}
+
+	/** 当前生效的虚拟 MCP Server 分组（多 Server 模式）。 */
+	@GetMapping("/servers")
+	public List<Map<String, Object>> servers() {
+		return this.serverManager.snapshot();
 	}
 
 	/**
@@ -59,6 +69,9 @@ public class GatewayInternalController {
 			row.put("toolName", entry.remoteToolName());
 			if (entry.service() != null) {
 				row.put("service", entry.service());
+			}
+			if (entry.group() != null) {
+				row.put("server", entry.group());
 			}
 			row.put("description", entry.description());
 			row.put("enabled", entry.enabled() == null || entry.enabled());

@@ -12,45 +12,48 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import jakarta.annotation.PreDestroy;
-
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.SmartInitializingSingleton;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.stereotype.Component;
-
 import com.alibaba.cloud.ai.mcp.gateway.nacos.properties.NacosMcpGatewayProperties;
-import com.alibaba.cloud.ai.mcp.gateway.nacos.watcher.NacosMcpGatewayToolsWatcher;
 import com.alibaba.cloud.ai.mcp.nacos.service.NacosMcpOperationService;
 import com.alibaba.nacos.api.config.ConfigService;
 import com.alibaba.nacos.api.config.listener.AbstractListener;
 import com.alibaba.nacos.api.exception.NacosException;
-
+import com.xingshu.mcp.gateway.multi.DynamicMcpServerManager;
+import com.xingshu.mcp.gateway.multi.GatewayServerSpec;
+import com.xingshu.mcp.gateway.multi.MultiServerProperties;
+import jakarta.annotation.PreDestroy;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.SmartInitializingSingleton;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * 动态服务清单监听（《02-网关扩展设计》§3.2）。
+ * 多虚拟 MCP Server 清单监听与收敛。
  *
  * <p>
- * 管理端 admin-service 通过 {@code ServiceListPublisher} 全量发布服务清单到 Nacos 配置
- * {@code mcp-gateway-service-list.json}（group {@code mcp-gateway}）。本组件订阅该配置：
+ * 管理端全量发布 {@code mcp-gateway-service-list.json}，契约同时兼容两种形态：
  * </p>
- * <ol>
- * <li><b>注册监听</b>：与首次读取解耦，读取超时/失败不影响监听注册；注册失败按 10s 退避重试，
- * 直至成功（避免启动瞬间 Nacos 连接未就绪导致进程全程不监听）。</li>
- * <li><b>启动读取</b>：存在远端清单则 {@code setServiceNames} 覆盖启动配置（yml 兜底），不存在则保留 yml 清单。</li>
- * <li><b>30s 回读兜底</b>：定时重新 {@code getConfig} 并与内存清单比对，不一致即走同一条
- * {@code apply} 路径收敛。配置推送丢失、长连接断链、监听注册失败时不再需要重启网关。</li>
- * <li><b>工具自愈对账</b>：独立周期调用 {@link GatewayToolReconciler}，兜住上游 watcher 的缓存缺陷。</li>
- * <li>解析失败（非法 JSON / 缺 serviceNames 数组 / 元素空串）→ 保留旧清单并标记
- * {@link ServiceListStatus#markConfigError(String)}；空数组为合法状态，表示全部服务均已下线。</li>
- * </ol>
+ *
+ * <pre>
+ * // 多 Server（新）
+ * {"serviceNames":[...并集...],
+ *  "servers":[{"name":"finance","endpoint":"/mcp/finance","serverName":"xingshu-finance",
+ *              "serverVersion":"1.0.0","serviceNames":["order-service"]}]}
+ *
+ * // 单 Server（旧，映射为 default 组，端点 /mcp）
+ * {"serviceNames":["order-service"]}
+ * </pre>
+ *
+ * <p>
+ * 组件职责：注册/回读 Nacos 配置、解析并校验清单、交给 {@link DynamicMcpServerManager} 增量收敛、
+ * 更新 {@link ServiceListStatus} 快照，以及周期性触发工具自愈对账。
+ * </p>
  */
 @Component
-@ConditionalOnProperty(prefix = "spring.ai.alibaba.mcp.gateway", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "xingshu.mcp.gateway.multi-server", name = "enabled", havingValue = "true",
+		matchIfMissing = true)
 public class DynamicServiceListRefresher implements SmartInitializingSingleton {
 
 	private static final Logger log = LoggerFactory.getLogger(DynamicServiceListRefresher.class);
@@ -63,6 +66,8 @@ public class DynamicServiceListRefresher implements SmartInitializingSingleton {
 	/** 配置回读兜底间隔（与 watcher 的 30s 轮询同频）。 */
 	private static final long CONFIG_RECONCILE_INTERVAL_SECONDS = 30L;
 
+	private static final String DEFAULT_GROUP = "default";
+
 	private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {
 	};
 
@@ -74,27 +79,27 @@ public class DynamicServiceListRefresher implements SmartInitializingSingleton {
 
 	private final GatewayInternalProperties properties;
 
-	private final ObjectProvider<NacosMcpGatewayToolsWatcher> watcherProvider;
+	private final MultiServerProperties multiServerProperties;
+
+	private final DynamicMcpServerManager serverManager;
 
 	private final GatewayToolReconciler toolReconciler;
 
 	/** Jackson 3（Spring Boot 4 / Spring AI 2.x 默认），不再依赖传递进来的 Jackson 2。 */
 	private final JsonMapper jsonMapper = JsonMapper.builder().build();
 
-	private final ExecutorService listenerExecutor = Executors
-		.newSingleThreadExecutor(runnable -> {
-			Thread thread = new Thread(runnable, "service-list-refresher");
-			thread.setDaemon(true);
-			return thread;
-		});
+	private final ExecutorService listenerExecutor = Executors.newSingleThreadExecutor(runnable -> {
+		Thread thread = new Thread(runnable, "service-list-refresher");
+		thread.setDaemon(true);
+		return thread;
+	});
 
 	/** 监听重试 + 回读兜底 + 工具对账共用的调度线程。 */
-	private final ScheduledExecutorService scheduler = Executors
-		.newSingleThreadScheduledExecutor(runnable -> {
-			Thread thread = new Thread(runnable, "service-list-reconciler");
-			thread.setDaemon(true);
-			return thread;
-		});
+	private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
+		Thread thread = new Thread(runnable, "service-list-reconciler");
+		thread.setDaemon(true);
+		return thread;
+	});
 
 	/** 监听器实例复用：重试注册时按同一 key 覆盖，不会产生重复回调。 */
 	private final AbstractListener configListener = new AbstractListener() {
@@ -115,14 +120,19 @@ public class DynamicServiceListRefresher implements SmartInitializingSingleton {
 
 	private final AtomicBoolean listenerRetryScheduled = new AtomicBoolean(false);
 
+	/** 上次成功应用的清单，用于跳过无变更回读。 */
+	private volatile List<GatewayServerSpec> lastApplied = List.of();
+
 	public DynamicServiceListRefresher(NacosMcpGatewayProperties gatewayProperties,
 			NacosMcpOperationService operationService, ServiceListStatus status, GatewayInternalProperties properties,
-			ObjectProvider<NacosMcpGatewayToolsWatcher> watcherProvider, GatewayToolReconciler toolReconciler) {
+			MultiServerProperties multiServerProperties, DynamicMcpServerManager serverManager,
+			GatewayToolReconciler toolReconciler) {
 		this.gatewayProperties = gatewayProperties;
 		this.operationService = operationService;
 		this.status = status;
 		this.properties = properties;
-		this.watcherProvider = watcherProvider;
+		this.multiServerProperties = multiServerProperties;
+		this.serverManager = serverManager;
 		this.toolReconciler = toolReconciler;
 	}
 
@@ -136,10 +146,11 @@ public class DynamicServiceListRefresher implements SmartInitializingSingleton {
 			readRemote(config, "BOOTSTRAP_REMOTE");
 		}
 		catch (Exception e) {
-			log.error("启动读取服务清单失败，保留启动配置", e);
+			log.error("启动读取服务清单失败，回退到启动配置", e);
+			applyLocalBootstrap("BOOTSTRAP_YML");
 		}
 		// 3. 回读兜底：推送丢失/断链/监听注册失败时，≤30s 内仍可收敛
-		this.scheduler.scheduleWithFixedDelay(() -> reconcile(config), CONFIG_RECONCILE_INTERVAL_SECONDS,
+		this.scheduler.scheduleWithFixedDelay(() -> reconcileConfig(config), CONFIG_RECONCILE_INTERVAL_SECONDS,
 				CONFIG_RECONCILE_INTERVAL_SECONDS, TimeUnit.SECONDS);
 		// 4. 工具自愈对账：以 Nacos 期望状态校正运行态工具集合
 		long reconcileInterval = config.getReconcileIntervalSeconds();
@@ -147,7 +158,7 @@ public class DynamicServiceListRefresher implements SmartInitializingSingleton {
 			this.scheduler.scheduleWithFixedDelay(this::safeReconcileTools, reconcileInterval, reconcileInterval,
 					TimeUnit.SECONDS);
 		}
-		log.info("服务清单守护已启动 [{}@{}]，trigger-immediate={}，回读间隔={}s，工具对账间隔={}s", config.getDataId(),
+		log.info("多 Server 清单守护已启动 [{}@{}]，trigger-immediate={}，回读间隔={}s，工具对账间隔={}s", config.getDataId(),
 				config.getGroup(), config.isTriggerImmediate(), CONFIG_RECONCILE_INTERVAL_SECONDS, reconcileInterval);
 	}
 
@@ -226,7 +237,7 @@ public class DynamicServiceListRefresher implements SmartInitializingSingleton {
 	/**
 	 * 回读兜底：重新拉取远端清单并与内存比对，不一致则走 {@code apply}（含重新注册缺失的监听）。
 	 */
-	private void reconcile(GatewayInternalProperties.ServiceList config) {
+	private void reconcileConfig(GatewayInternalProperties.ServiceList config) {
 		try {
 			if (!this.listenerRegistered) {
 				ensureListener(config);
@@ -253,6 +264,7 @@ public class DynamicServiceListRefresher implements SmartInitializingSingleton {
 				if ("BOOTSTRAP_REMOTE".equals(trigger)) {
 					log.info("远端无服务清单配置 [{}@{}]，使用启动配置（BOOTSTRAP_YML）", config.getDataId(),
 							config.getGroup());
+					applyLocalBootstrap("BOOTSTRAP_YML");
 				}
 				else {
 					log.debug("远端无服务清单配置，保留当前清单（{}）", trigger);
@@ -265,86 +277,144 @@ public class DynamicServiceListRefresher implements SmartInitializingSingleton {
 			this.status.markReadError("读取服务清单配置失败: " + e.getMessage());
 			log.error("读取服务清单配置失败 [{}@{}]（{}），保留当前清单", config.getDataId(), config.getGroup(), trigger,
 					e);
+			if ("BOOTSTRAP_REMOTE".equals(trigger)) {
+				applyLocalBootstrap("BOOTSTRAP_YML");
+			}
 		}
+	}
+
+	/** 无远端清单时，以 yml 的 service-names 构造 default 分组兜底。 */
+	private void applyLocalBootstrap(String trigger) {
+		List<String> names = this.gatewayProperties.getServiceNames();
+		if (names == null || names.isEmpty()) {
+			log.info("启动配置中没有服务清单，等待远端配置下发");
+			return;
+		}
+		List<GatewayServerSpec> specs = List.of(new GatewayServerSpec(DEFAULT_GROUP,
+				this.multiServerProperties.getDefaultEndpoint(), this.multiServerProperties.getDefaultServerName(),
+				this.multiServerProperties.getDefaultServerVersion(), names));
+		applySpecs(specs, ServiceListStatus.SOURCE_BOOTSTRAP_YML, trigger, true);
 	}
 
 	/**
 	 * 清单变更入口（启动读取 + 配置监听 + 回读兜底）。
 	 *
 	 * <p>
-	 * 解析失败 → 保留旧清单并标记错误；成功且内容变化 → 更新 properties、按需立即收敛、更新来源标记。
+	 * 解析失败 → 保留旧清单并标记错误；成功且内容变化 → 交给多 Server 管理器收敛。
 	 * 内容未变化的回读不触发收敛，避免每 30s 空跑一次全量 diff。
 	 * </p>
 	 */
 	private void apply(String content, String trigger) {
-		List<String> names = parseServiceNames(content);
-		if (names == null) {
+		List<GatewayServerSpec> specs = parse(content);
+		if (specs == null) {
 			return;
 		}
+		applySpecs(specs, ServiceListStatus.SOURCE_NACOS_CONFIG, trigger, "BOOTSTRAP_REMOTE".equals(trigger));
+	}
+
+	private void applySpecs(List<GatewayServerSpec> specs, String source, String trigger, boolean force) {
 		synchronized (this.refreshLock) {
-			List<String> current = this.gatewayProperties.getServiceNames();
-			boolean unchanged = names.equals(current == null ? List.<String>of() : current);
-			boolean bootstrap = "BOOTSTRAP_REMOTE".equals(trigger);
-			if (unchanged && !bootstrap) {
+			if (!force && specs.equals(this.lastApplied)) {
 				log.debug("服务清单未变化（{}），跳过收敛", trigger);
 				return;
 			}
-			this.gatewayProperties.setServiceNames(names);
-			if (bootstrap || this.properties.getServiceList().isTriggerImmediate()) {
-				converge();
+			this.serverManager.reconcile(specs);
+			this.lastApplied = specs;
+			this.status.markServers(this.serverManager.snapshot());
+			if (force || this.properties.getServiceList().isTriggerImmediate()) {
+				safeReconcileTools();
 			}
-			this.status.markRefresh(ServiceListStatus.SOURCE_NACOS_CONFIG, trigger);
+			this.status.markRefresh(source, trigger);
 		}
-		log.info("服务清单已更新（{}），共 {} 个服务: {}", trigger, names.size(), names);
+		log.info("服务清单已更新（{}），共 {} 个分组", trigger, specs.size());
 	}
 
 	/**
 	 * 解析并校验清单内容。返回 null 表示非法（已标记 {@link ServiceListStatus#markConfigError(String)}）。
 	 */
-	private List<String> parseServiceNames(String content) {
+	private List<GatewayServerSpec> parse(String content) {
 		try {
 			Map<String, Object> root = this.jsonMapper.readValue(content, MAP_TYPE);
-			Object serviceNames = (root == null) ? null : root.get("serviceNames");
-			// 空数组是合法状态（全部服务均已下线），仅缺字段/非数组才拒绝
-			if (!(serviceNames instanceof List<?> list)) {
-				return invalid("缺少 serviceNames 数组");
+			if (root == null) {
+				return invalid("清单为空");
 			}
-			Set<String> names = new LinkedHashSet<>();
-			for (Object item : list) {
-				if (!(item instanceof String name) || name.isBlank()) {
-					return invalid("serviceNames 包含空元素");
-				}
-				names.add(name.strip());
+			Object serversNode = root.get("servers");
+			if (serversNode instanceof List<?> list) {
+				return parseServers(list);
 			}
-			return new ArrayList<>(names);
+			if (root.get("serviceNames") instanceof List<?> list) {
+				return List.of(new GatewayServerSpec(DEFAULT_GROUP,
+						this.multiServerProperties.getDefaultEndpoint(),
+						this.multiServerProperties.getDefaultServerName(),
+						this.multiServerProperties.getDefaultServerVersion(), stringList(list, true)));
+			}
+			return invalid("缺少 servers 或 serviceNames 数组");
 		}
 		catch (Exception e) {
 			return invalid("JSON 解析失败: " + e.getMessage());
 		}
 	}
 
-	private List<String> invalid(String reason) {
+	private List<GatewayServerSpec> parseServers(List<?> list) {
+		List<GatewayServerSpec> specs = new ArrayList<>();
+		Set<String> names = new LinkedHashSet<>();
+		for (Object item : list) {
+			if (!(item instanceof Map<?, ?> entry)) {
+				return invalid("servers 元素必须是对象");
+			}
+			String name = text(entry.get("name"));
+			if (name == null) {
+				return invalid("servers 元素缺少 name");
+			}
+			if (!names.add(name)) {
+				return invalid("servers 存在重复 name: " + name);
+			}
+			String endpoint = defaultIfBlank(text(entry.get("endpoint")),
+					this.multiServerProperties.getDefaultEndpoint());
+			String serverName = defaultIfBlank(text(entry.get("serverName")),
+					this.multiServerProperties.getDefaultServerName());
+			String serverVersion = defaultIfBlank(text(entry.get("serverVersion")),
+					this.multiServerProperties.getDefaultServerVersion());
+			Object servicesNode = entry.get("serviceNames");
+			List<String> services = (servicesNode instanceof List<?> servicesList)
+					? stringList(servicesList, true) : List.of();
+			try {
+				specs.add(new GatewayServerSpec(name, endpoint, serverName, serverVersion, services));
+			}
+			catch (IllegalArgumentException e) {
+				return invalid("servers 元素非法（" + name + "）: " + e.getMessage());
+			}
+		}
+		return specs;
+	}
+
+	private static List<String> stringList(List<?> list, boolean skipBlank) {
+		Set<String> values = new LinkedHashSet<>();
+		for (Object item : list) {
+			if (!(item instanceof String value)) {
+				continue;
+			}
+			if (skipBlank && value.isBlank()) {
+				continue;
+			}
+			values.add(value.strip());
+		}
+		return new ArrayList<>(values);
+	}
+
+	private static String text(Object value) {
+		return (value instanceof String text && !text.isBlank()) ? text.strip() : null;
+	}
+
+	private static String defaultIfBlank(String value, String fallback) {
+		return (value == null || value.isBlank()) ? fallback : value;
+	}
+
+	private List<GatewayServerSpec> invalid(String reason) {
 		String message = "服务清单配置非法（" + reason + "），保留旧清单";
 		log.warn(message);
 		this.status.markConfigError(message);
 		return null;
-	}
-
-	/**
-	 * 收敛工具：先走官方 watcher（增量更新，含新增/更新/移除已缓存服务的工具）， 再跑一轮自愈对账补齐 watcher
-	 * 因缓存缺陷漏掉的工具、清理已下线服务的工具。
-	 */
-	private void converge() {
-		NacosMcpGatewayToolsWatcher watcher = this.watcherProvider.getIfAvailable();
-		if (watcher != null) {
-			try {
-				watcher.handleChange();
-			}
-			catch (Exception e) {
-				log.error("watcher.handleChange 执行失败", e);
-			}
-		}
-		safeReconcileTools();
 	}
 
 }

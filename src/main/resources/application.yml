@@ -7,18 +7,22 @@ spring:
   ai:
     mcp:
       server:
+        # 多虚拟 MCP Server 模式：由 DynamicMcpServerManager 按清单自建多个 server 与端点，
+        # 必须关闭 Spring AI 的单 Server 自动装配，否则会额外暴露一个固定 /mcp 的单例 server。
+        enabled: false
         name: gateway-mcp-server
         version: 1.0.0
-        enabled: true
         type: sync # 同步模式，兼容性更好
         # Spring AI 2.1 起 SSE 已废弃，默认协议为 streamable（MCP 2025-06-18 推荐传输）
         protocol: streamable
         streamable-http:
-          mcp-endpoint: /mcp # MCP 客户端连接地址，替代原 /sse + /mcp/message 两个端点
+          mcp-endpoint: /mcp
     alibaba:
       mcp:
         gateway:
-          enabled: true
+          # 关闭官方单 Server 网关装配（NacosMcpGatewayToolsWatcher / Manager / Initializer）。
+          # 多 Server 运行时由本项目的 DynamicMcpServerManager 按分组创建，并复用同一套 Nacos 操作服务。
+          enabled: false
           registry: nacos
           # 出站鉴权：官方 OAuth2 客户端凭证模式，网关调后端 MCP 服务时自动注入 Authorization
           # 作用范围：WebClient 建连的出站通道（http/https 工具与 streamable 后端），mcp-sse 后端不生效
@@ -38,7 +42,8 @@ spring:
               max-attempts: 3
               backoff: 1s
           nacos:
-            service-names: # Nacos 中需要网关注册的服务名列表（按需替换）
+            # 兜底清单：仅在远端无 mcp-gateway-service-list.json 时用于构造 default 分组
+            service-names:
               - example-service-a
               - example-service-b
         nacos:
@@ -53,6 +58,13 @@ xingshu:
     gateway:
       # 内部端点令牌：须与管理端 xingshu.gateway.internal-token 一致；生产必须经环境变量覆盖
       internal-token: ${MCP_GATEWAY_INTERNAL_TOKEN:dev-internal-token}
+      # 多虚拟 MCP Server：清单里未给出端点的分组使用以下默认值；
+      # 旧格式 {"serviceNames":[...]} 会映射为 default 分组（端点 /mcp），存量客户端无需改配置。
+      multi-server:
+        enabled: true
+        default-endpoint: /mcp
+        default-server-name: xingshu-mcp-gateway
+        default-server-version: 1.0.0
       # 动态服务清单：管理端全量发布，网关监听后即时收敛工具
       service-list:
         data-id: mcp-gateway-service-list.json

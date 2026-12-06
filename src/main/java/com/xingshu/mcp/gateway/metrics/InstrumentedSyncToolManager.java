@@ -39,6 +39,9 @@ public class InstrumentedSyncToolManager implements McpGatewayToolManager {
 
 	private final GatewayToolRegistry toolRegistry;
 
+	/** 所属虚拟 MCP Server 分组（单 Server 模式为 null）。 */
+	private final String group;
+
 	/** 工具名 → 原始回调（remove 时 close 释放 Nacos 监听器）。 */
 	private final Map<String, NacosMcpGatewayToolCallback> rawCallbacks = new ConcurrentHashMap<>();
 
@@ -47,9 +50,15 @@ public class InstrumentedSyncToolManager implements McpGatewayToolManager {
 
 	public InstrumentedSyncToolManager(McpSyncServer mcpSyncServer, GatewayMetricsRegistry metricsRegistry,
 			GatewayToolRegistry toolRegistry) {
+		this(mcpSyncServer, metricsRegistry, toolRegistry, null);
+	}
+
+	public InstrumentedSyncToolManager(McpSyncServer mcpSyncServer, GatewayMetricsRegistry metricsRegistry,
+			GatewayToolRegistry toolRegistry, String group) {
 		this.mcpSyncServer = mcpSyncServer;
 		this.metricsRegistry = metricsRegistry;
 		this.toolRegistry = toolRegistry;
+		this.group = group;
 	}
 
 	@Override
@@ -66,7 +75,7 @@ public class InstrumentedSyncToolManager implements McpGatewayToolManager {
 		this.mcpSyncServer.addTool(McpToolUtils.toSyncToolSpecification(
 				new InstrumentedToolCallback(raw, this.metricsRegistry)));
 		this.toolRegistry.register(toolDefinition.name(), remoteToolNameOf(toolDefinition),
-				toolDefinition.getDescription(), toolDefinition.getEnabled());
+				toolDefinition.getDescription(), toolDefinition.getEnabled(), this.group);
 		log.info("registered instrumented tool [{}]", toolDefinition.name());
 	}
 
