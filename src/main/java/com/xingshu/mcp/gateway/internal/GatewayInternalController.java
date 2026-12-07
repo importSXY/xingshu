@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.xingshu.mcp.gateway.consumer.ConsumerRegistry;
 import com.xingshu.mcp.gateway.metrics.GatewayMetricsRegistry;
 import com.xingshu.mcp.gateway.multi.DynamicMcpServerManager;
 
@@ -31,12 +32,16 @@ public class GatewayInternalController {
 
 	private final DynamicMcpServerManager serverManager;
 
+	private final ConsumerRegistry consumerRegistry;
+
 	public GatewayInternalController(ServiceListStatus serviceListStatus, GatewayMetricsRegistry metricsRegistry,
-			GatewayToolRegistry toolRegistry, DynamicMcpServerManager serverManager) {
+			GatewayToolRegistry toolRegistry, DynamicMcpServerManager serverManager,
+			ConsumerRegistry consumerRegistry) {
 		this.serviceListStatus = serviceListStatus;
 		this.metricsRegistry = metricsRegistry;
 		this.toolRegistry = toolRegistry;
 		this.serverManager = serverManager;
+		this.consumerRegistry = consumerRegistry;
 	}
 
 	/** 服务清单生效状态。 */
@@ -78,6 +83,12 @@ public class GatewayInternalController {
 			rows.add(row);
 		}
 		return rows;
+	}
+
+	/** 消费端（MCP 客户端）活跃度快照：谁在调、调了多少次、最近什么时候调。 */
+	@GetMapping("/consumers")
+	public List<Map<String, Object>> consumers() {
+		return this.consumerRegistry.snapshot();
 	}
 
 	/** 工具级全量聚合指标。 */

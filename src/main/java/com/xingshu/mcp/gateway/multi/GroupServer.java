@@ -66,10 +66,18 @@ public class GroupServer {
 		this.properties.setServiceNames(new ArrayList<>(spec.serviceNames()));
 
 		this.initialCallbacks = loadInitialTools();
-		List<SyncToolSpecification> specifications = this.initialCallbacks.stream()
-			.map(callback -> McpToolUtils
-				.toSyncToolSpecification(new InstrumentedToolCallback(callback, metricsRegistry)))
-			.toList();
+		// 逐个校验 schema：上游脏 schema 只剔除该工具，不能让整个分组（端点）构建失败
+		List<ToolCallback> acceptedCallbacks = new ArrayList<>(this.initialCallbacks.size());
+		List<SyncToolSpecification> specifications = new ArrayList<>(this.initialCallbacks.size());
+		for (ToolCallback callback : this.initialCallbacks) {
+			SyncToolSpecification specification = McpToolUtils
+				.toSyncToolSpecification(new InstrumentedToolCallback(callback, metricsRegistry));
+			if (!ToolSchemaGuard.accepts(spec.name(), specification.tool())) {
+				continue;
+			}
+			acceptedCallbacks.add(callback);
+			specifications.add(specification);
+		}
 
 		this.transport = WebFluxStreamableServerTransportProvider.builder()
 			.jsonMapper(new JacksonMcpJsonMapper(jsonMapper))
@@ -85,15 +93,16 @@ public class GroupServer {
 		this.server = builder.build();
 		this.toolManager = new InstrumentedSyncToolManager(this.server, metricsRegistry, toolRegistry, spec.name());
 
-		for (ToolCallback callback : this.initialCallbacks) {
+		for (ToolCallback callback : acceptedCallbacks) {
 			ToolDefinition definition = callback.getToolDefinition();
 			this.toolRegistry.register(definition.name(), null, definition.description(), null, spec.name());
 		}
 		if (!spec.serviceNames().isEmpty()) {
 			startWatcher();
 		}
-		log.info("虚拟 MCP Server 已启动 [{}]，端点 {}，serverInfo {}/{}，初始工具 {} 个", spec.name(), spec.endpoint(),
-				spec.serverName(), spec.serverVersion(), this.initialCallbacks.size());
+		log.info("虚拟 MCP Server 已启动 [{}]，端点 {}，serverInfo {}/{}，初始工具 {} 个（schema 不合规跳过 {} 个）", spec.name(),
+				spec.endpoint(), spec.serverName(), spec.serverVersion(), acceptedCallbacks.size(),
+				this.initialCallbacks.size() - acceptedCallbacks.size());
 	}
 
 	public GatewayServerSpec spec() {

@@ -8,6 +8,8 @@ import com.alibaba.cloud.ai.mcp.gateway.core.McpGatewayToolManager;
 import com.alibaba.cloud.ai.mcp.gateway.nacos.callback.NacosMcpGatewayToolCallback;
 import com.alibaba.cloud.ai.mcp.gateway.nacos.definition.NacosMcpGatewayToolDefinition;
 import com.xingshu.mcp.gateway.internal.GatewayToolRegistry;
+import com.xingshu.mcp.gateway.multi.ToolSchemaGuard;
+import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
 import io.modelcontextprotocol.server.McpSyncServer;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -63,20 +65,45 @@ public class InstrumentedSyncToolManager implements McpGatewayToolManager {
 
 	@Override
 	public void addTool(McpGatewayToolDefinition toolDefinition) {
+		NacosMcpGatewayToolCallback raw = new NacosMcpGatewayToolCallback(toolDefinition);
+		SyncToolSpecification specification = McpToolUtils
+			.toSyncToolSpecification(new InstrumentedToolCallback(raw, this.metricsRegistry));
+		// schema 不合规的工具跳过注册，避免 addTool 抛异常打断同批工具；已有同名工具保持原样
+		if (!ToolSchemaGuard.accepts(this.group, specification.tool())) {
+			closeQuietly(raw);
+			return;
+		}
 		try {
 			removeTool(toolDefinition.name());
 		}
 		catch (Exception e) {
 			log.warn("cleanup before re-register tool [{}] failed: {}", toolDefinition.name(), e.getMessage());
 		}
-		NacosMcpGatewayToolCallback raw = new NacosMcpGatewayToolCallback(toolDefinition);
 		this.rawCallbacks.put(toolDefinition.name(), raw);
 		this.definitions.put(toolDefinition.name(), toolDefinition);
-		this.mcpSyncServer.addTool(McpToolUtils.toSyncToolSpecification(
-				new InstrumentedToolCallback(raw, this.metricsRegistry)));
+		try {
+			this.mcpSyncServer.addTool(specification);
+		}
+		catch (RuntimeException e) {
+			// 预检通过但注册仍失败：回滚登记，避免注册表与实际能力不一致
+			this.rawCallbacks.remove(toolDefinition.name());
+			this.definitions.remove(toolDefinition.name());
+			closeQuietly(raw);
+			log.warn("register tool [{}] on MCP server failed: {}", toolDefinition.name(), e.getMessage());
+			return;
+		}
 		this.toolRegistry.register(toolDefinition.name(), remoteToolNameOf(toolDefinition),
 				toolDefinition.getDescription(), toolDefinition.getEnabled(), this.group);
 		log.info("registered instrumented tool [{}]", toolDefinition.name());
+	}
+
+	private static void closeQuietly(NacosMcpGatewayToolCallback raw) {
+		try {
+			raw.close();
+		}
+		catch (Exception e) {
+			log.debug("close rejected tool callback failed: {}", e.getMessage());
+		}
 	}
 
 	@Override
