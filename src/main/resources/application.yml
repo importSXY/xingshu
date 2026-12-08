@@ -8,6 +8,17 @@ spring:
   # prod 必须通过环境变量注入内部令牌（缺失即启动失败）。
   profiles:
     default: dev
+  # 限流计数器 / 鉴权缓存共用（与业务库无关，可独立部署）
+  data:
+    redis:
+      cluster:
+        nodes: ${REDIS_CLUSTER:}
+#      host: ${REDIS_HOST:127.0.0.1}
+#      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      database: ${REDIS_DATABASE:0}
+      timeout: 500ms
+      connect-timeout: 500ms
   ai:
     mcp:
       server:
@@ -78,6 +89,35 @@ xingshu:
         trigger-immediate: true # false 时仅更新清单、等 30s 轮询生效（稳定性兜底开关）
         # 工具自愈对账间隔：以 Nacos 期望状态校正已注册工具，兜住上游 watcher 缓存缺陷；≤0 关闭
         reconcile-interval-seconds: 300
+      # 鉴权快照：管理端发布租户 / 密钥 / 分组授权 / 分组限流，网关监听后内存校验
+      authz:
+        enabled: ${MCP_GATEWAY_AUTHZ_ENABLED:true}
+        data-id: mcp-gateway-authz.json
+        group: mcp-gateway
+        refresh-interval-seconds: 30
+      # rpm 限流：密钥级 + 分组级 Redis 固定窗口；Redis 异常默认 fail-open
+      rate-limit:
+        enabled: ${MCP_GATEWAY_RATE_LIMIT_ENABLED:true}
+        key-prefix: ${MCP_GATEWAY_RATE_LIMIT_PREFIX:mcp:rl}
+        window-seconds: 60
+        timeout-millis: 300
+        circuit-open-millis: 30000
+        fail-open: true
+      # 调用明细：采集 tools/call 并异步批量上报管理端
+      # 默认指向本机管理端；跨机部署用 MCP_GATEWAY_CALL_LOG_ENDPOINT 覆盖。
+      # endpoint 留空会导致采集整体关闭（CallLogFilter 跳过所有请求），调用日志页面将一直为空。
+      call-log:
+        enabled: ${MCP_GATEWAY_CALL_LOG_ENABLED:true}
+        endpoint: ${MCP_GATEWAY_CALL_LOG_ENDPOINT:http://127.0.0.1:8081/internal/gateway/call-logs}
+        # 留空则复用 xingshu.mcp.gateway.internal-token（与管理端 GATEWAY_INTERNAL_TOKEN 是同一份）
+        token: ${MCP_GATEWAY_INTERNAL_TOKEN:}
+        instance-id: ${MCP_GATEWAY_INSTANCE_ID:}
+        batch-size: 100
+        flush-interval-ms: 2000
+        queue-capacity: 20000
+        max-request-bytes: 65536
+        connect-timeout-ms: 1000
+        read-timeout-ms: 3000
       # 跨域允许来源（逗号分隔，支持通配符）；纯 MCP 客户端调用不受影响
       cors:
         allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:8081}

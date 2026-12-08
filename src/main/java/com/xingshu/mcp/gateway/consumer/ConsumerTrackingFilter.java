@@ -2,6 +2,8 @@ package com.xingshu.mcp.gateway.consumer;
 
 import java.net.InetSocketAddress;
 
+import com.xingshu.mcp.gateway.authz.AuthzContext;
+import com.xingshu.mcp.gateway.authz.AuthzSnapshot;
 import reactor.core.publisher.Mono;
 
 import org.springframework.core.Ordered;
@@ -20,9 +22,21 @@ import org.springframework.web.server.WebFilterChain;
  * 只统计 {@code /mcp} 路径族（含多 Server 的 /mcp/{group}），不碰内部端点；为不影响流式响应，
  * 过滤器只读请求头与来源地址，不缓存请求体，进入时计数、响应提交时补记失败状态。
  * </p>
+ *
+ * <p>
+ * 身份以鉴权结果为准：鉴权通过后按 {@code keyId} 聚合，展示管理端下发的密钥名（未命名密钥退回展示前缀），
+ * 同一把密钥被多个客户端使用会合并为一条；{@code User-Agent} 与来源地址降为副信息。
+ * 未通过鉴权的请求由 {@code ApiKeyAuthFilter} 短路，不会进入这里；
+ * 管理端在线调试的内部通道请求同样跳过，避免把管理面行为算作调用方。
+ * </p>
+ *
+ * <p>
+ * 执行顺序必须排在 {@code ApiKeyAuthFilter}（+30）之后才能读到鉴权结果，
+ * 同时排在 {@code RateLimitFilter}（+35）之前，限流拒绝的请求也能被统计。
+ * </p>
  */
 @Component
-@Order(Ordered.HIGHEST_PRECEDENCE + 20)
+@Order(Ordered.HIGHEST_PRECEDENCE + 32)
 public class ConsumerTrackingFilter implements WebFilter {
 
 	/** 客户端显式自报身份的请求头，优先级最高。 */
@@ -30,7 +44,8 @@ public class ConsumerTrackingFilter implements WebFilter {
 
 	private static final String MCP_PREFIX = "/mcp";
 
-	private static final int MAX_NAME_LENGTH = 64;
+	/** 与管理端 {@code gateway_consumer_stats.consumer_name} 列宽一致，避免密钥名被过早截断。 */
+	private static final int MAX_NAME_LENGTH = 191;
 
 	private final ConsumerRegistry registry;
 
@@ -44,12 +59,18 @@ public class ConsumerTrackingFilter implements WebFilter {
 		if (!isMcpPath(path) || HttpMethod.OPTIONS.equals(exchange.getRequest().getMethod())) {
 			return chain.filter(exchange);
 		}
+		// 管理端在线调试走内部通道，属管理面行为而非调用方行为
+		if (AuthzContext.isInternal(exchange)) {
+			return chain.filter(exchange);
+		}
 		String userAgent = exchange.getRequest().getHeaders().getFirst("User-Agent");
 		String address = remoteAddress(exchange);
 		String client = exchange.getRequest().getHeaders().getFirst(CLIENT_HEADER);
-		String name = nameOf(client, userAgent, address);
-		String key = keyOf(client, userAgent, address);
-		this.registry.recordRequest(key, name, userAgent, address, path);
+		AuthzSnapshot.KeyRule rule = AuthzContext.key(exchange);
+		String name = nameOf(rule, client, userAgent, address);
+		String key = keyOf(rule, client, userAgent, address);
+		this.registry.recordRequest(key, name, rule == null ? null : rule.prefix(),
+				rule == null ? null : rule.tenantName(), userAgent, address, path);
 		// 状态码在响应提交时才最终确定（尤其是 SSE 流式响应），这里做一次补记
 		exchange.getResponse().beforeCommit(() -> {
 			HttpStatusCode status = exchange.getResponse().getStatusCode();
@@ -73,8 +94,11 @@ public class ConsumerTrackingFilter implements WebFilter {
 		return remote.getAddress().getHostAddress();
 	}
 
-	/** 身份键：自报名优先；否则按产品名 + 来源地址区分同一类客户端的多台机器。 */
-	private static String keyOf(String client, String userAgent, String address) {
+	/** 身份键：鉴权通过的密钥优先（同一把密钥多客户端合并）；否则按客户端特征区分。 */
+	private static String keyOf(AuthzSnapshot.KeyRule rule, String client, String userAgent, String address) {
+		if (rule != null && rule.keyId() != null) {
+			return "key:" + rule.keyId();
+		}
 		if (isNotBlank(client)) {
 			return "client:" + client.trim();
 		}
@@ -85,7 +109,11 @@ public class ConsumerTrackingFilter implements WebFilter {
 		return address == null ? "unknown" : "ip:" + address;
 	}
 
-	private static String nameOf(String client, String userAgent, String address) {
+	/** 展示名：密钥名优先；密钥不可用时退回自报名 → UA 产品名 → 来源地址。 */
+	private static String nameOf(AuthzSnapshot.KeyRule rule, String client, String userAgent, String address) {
+		if (rule != null) {
+			return truncate(rule.displayName());
+		}
 		if (isNotBlank(client)) {
 			return truncate(client.trim());
 		}

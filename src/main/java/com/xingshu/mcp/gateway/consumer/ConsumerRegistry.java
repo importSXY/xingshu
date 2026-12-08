@@ -54,17 +54,20 @@ public class ConsumerRegistry {
 	/**
 	 * 记录一次 MCP 端点请求。
 	 *
-	 * @param key 身份键（由过滤器生成，保证同一客户端稳定命中）
-	 * @param name 展示名
+	 * @param key 身份键（鉴权后的 keyId 优先，未鉴权时退回客户端特征）
+	 * @param name 展示名（密钥名优先，未命名密钥为展示前缀）
+	 * @param keyPrefix 密钥展示前缀（可空，仅鉴权通过时有）
+	 * @param tenantName 密钥所属租户名（可空）
 	 * @param userAgent 原始 User-Agent（可空）
 	 * @param address 来源地址（可空）
 	 * @param endpoint 请求端点（如 /mcp、/mcp/finance）
 	 */
-	public void recordRequest(String key, String name, String userAgent, String address, String endpoint) {
+	public void recordRequest(String key, String name, String keyPrefix, String tenantName, String userAgent,
+			String address, String endpoint) {
 		Stats stats = this.consumers.get(key);
 		if (stats == null) {
 			evictIfFull();
-			stats = this.consumers.computeIfAbsent(key, k -> new Stats(name));
+			stats = this.consumers.computeIfAbsent(key, k -> new Stats(name, keyPrefix, tenantName));
 		}
 		stats.touch(userAgent, address, endpoint);
 	}
@@ -126,6 +129,11 @@ public class ConsumerRegistry {
 
 		private final String name;
 
+		/** 密钥展示前缀与租户名：仅鉴权通过的请求有值，用于前端副标题。 */
+		private final String keyPrefix;
+
+		private final String tenantName;
+
 		private final Instant firstSeen = Instant.now();
 
 		private final LongAdder requests = new LongAdder();
@@ -140,8 +148,10 @@ public class ConsumerRegistry {
 
 		private volatile String address;
 
-		private Stats(String name) {
+		private Stats(String name, String keyPrefix, String tenantName) {
 			this.name = name;
+			this.keyPrefix = keyPrefix;
+			this.tenantName = tenantName;
 		}
 
 		private void touch(String userAgent, String address, String endpoint) {
@@ -176,6 +186,12 @@ public class ConsumerRegistry {
 			row.put("active", Duration.between(this.lastSeen, now).compareTo(ACTIVE_WINDOW) <= 0);
 			row.put("firstSeen", DateTimeFormatter.ISO_INSTANT.format(this.firstSeen));
 			row.put("lastSeen", DateTimeFormatter.ISO_INSTANT.format(this.lastSeen));
+			if (this.keyPrefix != null) {
+				row.put("keyPrefix", this.keyPrefix);
+			}
+			if (this.tenantName != null && !this.tenantName.isBlank()) {
+				row.put("tenantName", this.tenantName);
+			}
 			if (this.userAgent != null) {
 				row.put("userAgent", this.userAgent);
 			}

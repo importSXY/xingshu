@@ -5,9 +5,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.xingshu.mcp.gateway.authz.AuthzRefresher;
+import com.xingshu.mcp.gateway.authz.AuthzStore;
+import com.xingshu.mcp.gateway.calllog.CallLogUploader;
 import com.xingshu.mcp.gateway.consumer.ConsumerRegistry;
 import com.xingshu.mcp.gateway.metrics.GatewayMetricsRegistry;
 import com.xingshu.mcp.gateway.multi.DynamicMcpServerManager;
+import com.xingshu.mcp.gateway.ratelimit.RpmRateLimiter;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -34,14 +38,27 @@ public class GatewayInternalController {
 
 	private final ConsumerRegistry consumerRegistry;
 
+	private final AuthzStore authzStore;
+
+	private final AuthzRefresher authzRefresher;
+
+	private final CallLogUploader callLogUploader;
+
+	private final RpmRateLimiter rateLimiter;
+
 	public GatewayInternalController(ServiceListStatus serviceListStatus, GatewayMetricsRegistry metricsRegistry,
 			GatewayToolRegistry toolRegistry, DynamicMcpServerManager serverManager,
-			ConsumerRegistry consumerRegistry) {
+			ConsumerRegistry consumerRegistry, AuthzStore authzStore, AuthzRefresher authzRefresher,
+			CallLogUploader callLogUploader, RpmRateLimiter rateLimiter) {
 		this.serviceListStatus = serviceListStatus;
 		this.metricsRegistry = metricsRegistry;
 		this.toolRegistry = toolRegistry;
 		this.serverManager = serverManager;
 		this.consumerRegistry = consumerRegistry;
+		this.authzStore = authzStore;
+		this.authzRefresher = authzRefresher;
+		this.callLogUploader = callLogUploader;
+		this.rateLimiter = rateLimiter;
 	}
 
 	/** 服务清单生效状态。 */
@@ -89,6 +106,19 @@ public class GatewayInternalController {
 	@GetMapping("/consumers")
 	public List<Map<String, Object>> consumers() {
 		return this.consumerRegistry.snapshot();
+	}
+
+	/** 鉴权 / 限流 / 明细上报运行态（PRD 可观测项）。 */
+	@GetMapping("/authz")
+	public Map<String, Object> authz() {
+		Map<String, Object> row = new LinkedHashMap<>();
+		row.put("authzVersion", this.authzStore.version());
+		row.put("authzLoaded", this.authzStore.loaded());
+		row.put("authzLastError", this.authzRefresher.lastError());
+		row.put("rateLimitDegraded", this.rateLimiter.degraded());
+		row.put("callLogBacklog", this.callLogUploader.backlog());
+		row.put("droppedCallLogs", this.callLogUploader.dropped());
+		return row;
 	}
 
 	/** 工具级全量聚合指标。 */
