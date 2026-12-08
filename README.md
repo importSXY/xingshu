@@ -13,6 +13,11 @@
   <img alt="License" src="https://img.shields.io/badge/License-Apache%202.0-blue">
 </p>
 
+<p align="center">
+  <b>仓库</b>：<a href="https://github.com/importSXY/xingshu-gateway">xingshu-gateway</a>（本仓库）·
+  <a href="https://github.com/importSXY/xingshu-admin">xingshu-admin</a>（配套管理平台）
+</p>
+
 ---
 
 ## 目录
@@ -373,7 +378,7 @@ http://<host>:18080/mcp/{group}    # 其他分组
 
 ```bash
 mvn clean package -DskipTests
-java -jar target/xingshu-gateway-1.0.0-SNAPSHOT.jar --spring.profiles.active=prod
+java -jar target/xingshu-gateway-1.0.0.jar --spring.profiles.active=prod
 ```
 
 ### 5. Docker

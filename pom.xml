@@ -10,9 +10,32 @@
     </parent>
     <groupId>com.xingshu.mcp</groupId>
     <artifactId>xingshu-gateway</artifactId>
-    <version>1.0.0-SNAPSHOT</version>
+    <version>1.0.0</version>
     <name>xingshu-gateway</name>
     <description>MCP 网关服务（基于 Spring AI Alibaba MCP Gateway，支持 Nacos 动态服务清单与工具指标）</description>
+    <url>https://github.com/importSXY/xingshu-gateway</url>
+
+    <licenses>
+        <license>
+            <name>Apache License, Version 2.0</name>
+            <url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>
+            <distribution>repo</distribution>
+        </license>
+    </licenses>
+
+    <developers>
+        <developer>
+            <id>xingshu</id>
+            <name>The Xingshu Authors</name>
+            <url>https://github.com/importSXY</url>
+        </developer>
+    </developers>
+
+    <scm>
+        <connection>scm:git:https://github.com/importSXY/xingshu-gateway.git</connection>
+        <developerConnection>scm:git:ssh://git@github.com:importSXY/xingshu-gateway.git</developerConnection>
+        <url>https://github.com/importSXY/xingshu-gateway</url>
+    </scm>
 
     <properties>
         <java.version>17</java.version>
