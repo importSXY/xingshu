@@ -22,3 +22,6 @@ xingshu:
   mcp:
     gateway:
       internal-token: ${MCP_GATEWAY_INTERNAL_TOKEN:dev-internal-token}
+      call-log:
+        # 本机联调默认指向管理端；未启动管理端时网关只采集不上报，不影响 MCP 调用
+        endpoint: ${MCP_GATEWAY_CALL_LOG_ENDPOINT:http://127.0.0.1:8081/internal/gateway/call-logs}

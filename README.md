@@ -373,7 +373,7 @@ http://<host>:18080/mcp/{group}    # 其他分组
 
 ```bash
 mvn clean package -DskipTests
-java -jar target/xingshu-1.0.0-SNAPSHOT.jar --spring.profiles.active=prod
+java -jar target/xingshu-gateway-1.0.0-SNAPSHOT.jar --spring.profiles.active=prod
 ```
 
 ### 5. Docker
@@ -524,6 +524,16 @@ NACOS_AUTH_ENABLE=false
 
 出站 OAuth 的作用范围是 **WebClient 建连的通道**（`http`/`https` 工具与 streamable 后端），`mcp-sse` 后端不生效。
 
+**内部令牌直通（管理面调试通道）**：`/mcp/**` 在**未携带 API Key** 时，若 `X-Internal-Token`
+与 `xingshu.mcp.gateway.internal-token` 一致，则直接放行。这类请求按管理面行为处理：
+
+- 不校验租户密钥与分组授权（分组维度传什么都放行）；
+- 不占用 Key 的 RPM 与分组限流额度；
+- 不写 `gateway_call_logs` 调用明细，不计入消费端统计。
+
+用于管理端「在线调试」按分组端点逐个 `tools/list` / `tools/call`，避免为每个分组单独签发
+API Key。若请求同时带了 API Key，则仍按 API Key 正常校验（错误的 Key 不会被内部令牌救回）。
+
 ### 关键说明
 
 ```yaml
@@ -554,6 +564,9 @@ spring:
 | `GET /mcp/info` | 网关基本信息 |
 
 MCP 端点要求请求头 `Accept: application/json, text/event-stream`。
+
+鉴权（`xingshu.mcp.gateway.authz.enabled=true`）下，客户端需带 `Authorization: Bearer xs_live_xxx`；
+管理端调试通道则带 `X-Internal-Token` 直通，详见上一节。
 
 ### 内部（只读内省）
 

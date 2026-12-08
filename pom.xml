@@ -9,9 +9,9 @@
         <relativePath/> <!-- lookup parent from repository -->
     </parent>
     <groupId>com.xingshu.mcp</groupId>
-    <artifactId>xingshu</artifactId>
+    <artifactId>xingshu-gateway</artifactId>
     <version>1.0.0-SNAPSHOT</version>
-    <name>xingshu</name>
+    <name>xingshu-gateway</name>
     <description>MCP 网关服务（基于 Spring AI Alibaba MCP Gateway，支持 Nacos 动态服务清单与工具指标）</description>
 
     <properties>
@@ -56,6 +56,12 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webclient</artifactId>
+        </dependency>
+
+        <!-- rpm 限流依赖 Redis 固定窗口计数（ReactiveStringRedisTemplate） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-redis-reactive</artifactId>
         </dependency>
 
         <dependency>

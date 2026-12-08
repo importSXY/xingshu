@@ -243,6 +243,37 @@ public class DynamicMcpServerManager {
 		return (path.length() > 1 && path.endsWith("/")) ? path.substring(0, path.length() - 1) : path;
 	}
 
+	/**
+	 * 请求路径 → 分组名（鉴权 / 限流 / 调用明细使用）；未注册端点返回 {@code null}。
+	 */
+	public String groupOfPath(String path) {
+		GroupServer target = this.endpointIndex.get(path);
+		if (target == null) {
+			target = this.endpointIndex.get(stripTrailingSlash(path));
+		}
+		if (target != null) {
+			return target.spec().name();
+		}
+		String normalized = stripTrailingSlash(path);
+		for (GroupServer group : this.groups.values()) {
+			if (group.spec().endpoint().equals(normalized)) {
+				return group.spec().name();
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * 分组名 → 该分组挂载的后端服务名（逗号拼接），用于调用明细的 service 字段。
+	 */
+	public String servicesOfGroup(String groupName) {
+		GroupServer group = groupName == null ? null : this.groups.get(groupName);
+		if (group == null || group.serviceNames().isEmpty()) {
+			return "";
+		}
+		return String.join(",", group.serviceNames());
+	}
+
 	public List<GroupServer> activeGroups() {
 		List<GroupServer> list = new ArrayList<>(this.groups.values());
 		list.sort(Comparator.comparing(group -> group.spec().name()));
