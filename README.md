@@ -373,7 +373,7 @@ http://<host>:18080/mcp/{group}    # 其他分组
 
 ```bash
 mvn clean package -DskipTests
-java -jar target/xingshu-1.0.0-SNAPSHOT.jar --spring.profiles.active=prod
+java -jar target/xingshu-gateway-1.0.0-SNAPSHOT.jar --spring.profiles.active=prod
 ```
 
 ### 5. Docker
