@@ -1,5 +1,9 @@
 # 星枢 MCP Gateway · Xingshu MCP Gateway
 
+> [!WARNING]
+> **生产部署必读**：未显式指定 profile 时默认以 `dev` 启动，`dev` 内置仅供本地体验的默认值（网关内部令牌 `MCP_GATEWAY_INTERNAL_TOKEN` 等）。
+> 上线前必须设置 `SPRING_PROFILES_ACTIVE=prod` 并通过环境变量注入 `MCP_GATEWAY_INTERNAL_TOKEN`——缺失时 `SecurityStartupGuard` 会直接拒绝启动。详见 [快速开始](#快速开始)。
+
 <p align="center">
   <b>把存量 HTTP 接口变成 Agent 可调用的 MCP 工具，运行期免重启生效，内置调用指标与自愈对账。</b>
 </p>
@@ -11,6 +15,12 @@
   <img alt="Nacos" src="https://img.shields.io/badge/Nacos-3.x-2D7FF9">
   <img alt="MCP" src="https://img.shields.io/badge/MCP-2025--06--18-7C3AED">
   <img alt="License" src="https://img.shields.io/badge/License-Apache%202.0-blue">
+  <img alt="CI" src="https://github.com/importSXY/xingshu-gateway/actions/workflows/ci.yml/badge.svg">
+</p>
+
+<p align="center">
+  <b>仓库</b>：<a href="https://github.com/importSXY/xingshu-gateway">xingshu-gateway</a>（本仓库）·
+  <a href="https://github.com/importSXY/xingshu-admin">xingshu-admin</a>（配套管理平台）
 </p>
 
 ---
@@ -373,7 +383,7 @@ http://<host>:18080/mcp/{group}    # 其他分组
 
 ```bash
 mvn clean package -DskipTests
-java -jar target/xingshu-gateway-1.0.0-SNAPSHOT.jar --spring.profiles.active=prod
+java -jar target/xingshu-gateway-1.0.0.jar --spring.profiles.active=prod
 ```
 
 ### 5. Docker
