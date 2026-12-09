@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.0.0 https://maven.apache.org/xsd/settings-1.0.0.xsd">
+
+  <!--
+    仅供 Docker 构建使用（Dockerfile 里以 -s 显式指定）。
+    国内直连 repo.maven.apache.org 经常几十 KB/s 并反复超时，整棵依赖树要 20 分钟以上；
+    统一走阿里云公共仓库，同一份依赖通常 1~2 分钟拉完。
+
+    mirrorOf 用 * ：本项目 pom 没有声明额外仓库，全部请求（含插件）都归一到阿里云。
+    如果以后引入 Spring 里程碑/快照仓库，需要改成 central 并在下面补一段 profile，
+    否则阿里云没有的构件会解析失败。
+  -->
+  <mirrors>
+    <mirror>
+      <id>aliyun-public</id>
+      <name>Aliyun Public Repository</name>
+      <url>https://maven.aliyun.com/repository/public</url>
+      <mirrorOf>*</mirrorOf>
+    </mirror>
+  </mirrors>
+
+</settings>

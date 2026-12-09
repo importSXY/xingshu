@@ -423,7 +423,7 @@ docker run -d -p 18081:18081 -e SERVER_PORT=18081 ...
 
 ### 6. Docker Compose 一键栈
 
-`docker-compose.yml` 会同时拉起 **Nacos 3 + 网关**，无需手工准备中间件：
+`docker-compose.yml` 会同时拉起 **Nacos 3 + Redis + 网关**，无需手工准备中间件：
 
 ```bash
 cp .env.compose.example .env     # 按需改端口与密码
@@ -438,6 +438,9 @@ docker compose up -d --build
 | Nacos 服务端 | http://localhost:8848/nacos |
 | 网关 MCP 端点 | http://localhost:18080/mcp |
 | 网关健康检查 | http://localhost:18080/mcp/health |
+| Redis | redis://localhost:6379（仅本地调试用） |
+
+Redis 只服务 **rpm 限流**（密钥级 + 分组级固定窗口）：连不上时按 fail-open 放行，MCP 调用照常，但限流会静默失效并周期性打印 `[ratelimit]` 告警。相关环境变量：`REDIS_HOST`（compose 内为 `redis`）、`REDIS_PORT`、`MCP_GATEWAY_RATE_LIMIT_ENABLED`。
 
 网络名为 `xingshu-net`，管理平台仓库的 compose 会加入同一张网络，直接以服务名 `nacos:8848` 访问。
 
