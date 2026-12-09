@@ -1,5 +1,5 @@
 # =============================================================
-# 星枢 MCP Gateway · 本地一键栈（Nacos 3 + 网关）
+# 星枢 MCP Gateway · 本地一键栈（Nacos 3 + Redis + 网关）
 #
 #   cp .env.compose.example .env    # 按需改端口/密码
 #   docker compose up -d --build
@@ -73,6 +73,32 @@ services:
     restart: unless-stopped
 
   # ---------------------------------------------------------------
+  # Redis 7：rpm 限流固定窗口计数器（RpmRateLimiter）
+  #
+  # 网关对 Redis 是弱依赖：连不上时按 fail-open 放行，MCP 调用照常，
+  # 但密钥级 / 分组级 rpm 限流会静默失效，日志里会周期性出现 [ratelimit] 告警。
+  # 不需要限流时：删掉本服务，并把网关的 MCP_GATEWAY_RATE_LIMIT_ENABLED 设为 false。
+  # 本服务未设密码（仅供本地栈）；生产请换成带密码 / TLS 的外部 Redis。
+  # ---------------------------------------------------------------
+  redis:
+    image: redis:${REDIS_VERSION:-7-alpine}
+    container_name: xingshu-redis
+    # AOF 落盘：窗口状态丢失影响不大，但本地重启后便于继续观察计数
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      # 仅本机调试需要（redis-cli / 可视化工具）；不需要可删掉这行
+      - "${REDIS_HOST_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------
   # 星枢 MCP Gateway
   # ---------------------------------------------------------------
   gateway:
@@ -84,11 +110,16 @@ services:
     depends_on:
       nacos:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       # 容器内用服务名直连，不走宿主机端口映射
       NACOS_SERVER_ADDR: nacos:8848
       NACOS_USERNAME: ${NACOS_USERNAME:-nacos}
       NACOS_PASSWORD: ${NACOS_PASSWORD:-nacos}
+      # rpm 限流计数器指向 compose 内的 redis 服务
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
       MCP_GATEWAY_INTERNAL_TOKEN: ${MCP_GATEWAY_INTERNAL_TOKEN:?MCP_GATEWAY_INTERNAL_TOKEN is required}
       # 默认 dev：本地体验可直接启动；生产请替换全部 dev-only 值后设为 prod
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
@@ -109,6 +140,7 @@ services:
 volumes:
   nacos-data:
   nacos-logs:
+  redis-data:
 
 networks:
   # 固定网络名：管理平台仓库的 compose 会加入同一张网络，

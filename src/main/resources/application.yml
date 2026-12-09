@@ -9,16 +9,18 @@ spring:
   profiles:
     default: dev
   # 限流计数器 / 鉴权缓存共用（与业务库无关，可独立部署）
+  # 单机与 cluster 二选一：默认按单机解析，容器里用 REDIS_HOST=redis 指向 compose 服务名。
+  # 切集群时把下面 host/port 注释掉、启用 cluster 块（cluster 需要 Redis 服务端开启 cluster 模式）。
   data:
     redis:
-      cluster:
-        nodes: ${REDIS_CLUSTER:}
-#      host: ${REDIS_HOST:127.0.0.1}
-#      port: ${REDIS_PORT:6379}
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
       database: ${REDIS_DATABASE:0}
       timeout: 500ms
       connect-timeout: 500ms
+#      cluster:
+#        nodes: ${REDIS_CLUSTER:}
   ai:
     mcp:
       server:

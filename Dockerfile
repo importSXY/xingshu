@@ -22,15 +22,19 @@ FROM ${MAVEN_IMAGE} AS build
 
 WORKDIR /build
 
+# 依赖统一走阿里云镜像（docker/maven-settings.xml）。
+# 注意必须放在 /root/.m2 之外：下面的 cache mount 会把该目录整个盖住，放里面等于没生效。
+COPY docker/maven-settings.xml /root/maven-settings.xml
+
 # 先只拷 pom 预热依赖，让依赖层在源码变更时仍能命中缓存。
 # Spring AI 的部分插件依赖偶尔解析失败，此时不中断构建，交给下面的 package 补齐。
 COPY pom.xml ./
 RUN --mount=type=cache,target=/root/.m2 \
-    mvn -B -q -DskipTests dependency:go-offline || true
+    mvn -B -q -s /root/maven-settings.xml -DskipTests dependency:go-offline || true
 
 COPY src ./src
 RUN --mount=type=cache,target=/root/.m2 \
-    mvn -B -DskipTests package \
+    mvn -B -s /root/maven-settings.xml -DskipTests package \
  && find target -maxdepth 1 -name '*.jar' ! -name '*.original' -exec mv {} /build/app.jar \;
 
 # ---------- 运行阶段 ----------
