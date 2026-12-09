@@ -26,15 +26,17 @@ WORKDIR /build
 # 注意必须放在 /root/.m2 之外：下面的 cache mount 会把该目录整个盖住，放里面等于没生效。
 COPY docker/maven-settings.xml /root/maven-settings.xml
 
-# 先只拷 pom 预热依赖，让依赖层在源码变更时仍能命中缓存。
-# Spring AI 的部分插件依赖偶尔解析失败，此时不中断构建，交给下面的 package 补齐。
+# 构建期 JVM 上限：构建容器不限内存，mvn 默认按宿主机内存的 25% 定堆，会挤占小规格云主机。
+# 实测全量构建峰值约 550 MB，640m 留有余量；G1 不主动还内存，所以必须显式封顶。
+ENV MAVEN_OPTS="-Xmx640m -XX:MaxMetaspaceSize=384m"
+
+# 不再跑 dependency:go-offline：它让 Maven 多走一遍完整解析（多一个 JVM 周期），
+# Spring AI 的部分依赖解析失败还会被 || true 吞掉变成空的缓存层，依赖实际仍由下面的 package 拉取。
 COPY pom.xml ./
-RUN --mount=type=cache,target=/root/.m2 \
-    mvn -B -q -s /root/maven-settings.xml -DskipTests dependency:go-offline || true
 
 COPY src ./src
 RUN --mount=type=cache,target=/root/.m2 \
-    mvn -B -s /root/maven-settings.xml -DskipTests package \
+    mvn -B -s /root/maven-settings.xml -Dmaven.test.skip=true package \
  && find target -maxdepth 1 -name '*.jar' ! -name '*.original' -exec mv {} /build/app.jar \;
 
 # ---------- 运行阶段 ----------
